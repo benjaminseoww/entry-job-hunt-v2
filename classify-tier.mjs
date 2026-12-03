@@ -44,19 +44,19 @@ export function classifyTier(title) {
 
   // Define matchers with tier and weight (higher weight wins)
   const matchers = [
-    // Senior, mid, and intern are weight 0.
-    { pattern: /\bchief\b/i, tier: 'senior', weight: 0 },
-    { pattern: /\bvp\b/i, tier: 'senior', weight: 0 },
-    { pattern: /\bvice\s+president\b/i, tier: 'senior', weight: 0 },
-    { pattern: /\bdirector\b/i, tier: 'senior', weight: 0 },
-    { pattern: /\bprincipal\b/i, tier: 'senior', weight: 0 },
-    { pattern: /\bstaff\b/i, tier: 'senior', weight: 0 },
-    { pattern: /\blead\b/i, tier: 'senior', weight: 0 },
-    { pattern: /\bsenior\b/i, tier: 'senior', weight: 0 },
-    { pattern: /\bsr\b/i, tier: 'senior', weight: 0 },
-    { pattern: /\bsr\./i, tier: 'senior', weight: 0 },
-    { pattern: /\bhead\s+of\b/i, tier: 'senior', weight: 0 },
-    { pattern: /\b[a-z]{2,}[\s-](iii|iv|v)\b/i, tier: 'senior', weight: 0 },
+    // Senior Tier (weight 4)
+    { pattern: /\bchief\b/i, tier: 'senior', weight: 4 },
+    { pattern: /\bvp\b/i, tier: 'senior', weight: 4 },
+    { pattern: /\bvice\s+president\b/i, tier: 'senior', weight: 4 },
+    { pattern: /\bdirector\b/i, tier: 'senior', weight: 4 },
+    { pattern: /\bprincipal\b/i, tier: 'senior', weight: 4 },
+    { pattern: /\bstaff\b/i, tier: 'senior', weight: 4 },
+    { pattern: /\blead\b(?![\s-]+(?:generation\b|gen\b(?![\s-]*ai\b)))/i, tier: 'senior', weight: 4 },
+    { pattern: /\bsenior\b(?![\s-]+living\b)/i, tier: 'senior', weight: 4 },
+    { pattern: /\bsr\b/i, tier: 'senior', weight: 4 },
+    { pattern: /\bsr\./i, tier: 'senior', weight: 4 },
+    { pattern: /\bhead\s+of\b/i, tier: 'senior', weight: 4 },
+    { pattern: /\b[a-z]{2,}[\s-](iii|iv|v)\b/i, tier: 'senior', weight: 4 },
 
     { pattern: /\bmid-level\b/i, tier: 'mid', weight: 0 },
     { pattern: /\bmid\b/i, tier: 'mid', weight: 0 },
@@ -163,7 +163,7 @@ export function classifyTier(title) {
   const programBridge = /\b(?:intern(?:ship)?|trainee|co-op|graduate|junior|entry(?:-level)?)\s+(?:program(?:me)?s?|schemes?|talent|cohort)\b/i;
   if (programBridge.test(cleanTitle)) {
     const afterBridge = cleanTitle.replace(programBridge, ' ').trim();
-    if (/\b(chief|vp|vice\s+president|director|principal|staff|lead|senior|sr\.?|head\s+of|partner)\b/i.test(afterBridge)) {
+    if (/\b(chief|vp|vice\s+president|director|principal|staff|lead(?![\s-]+(?:generation\b|gen\b(?![\s-]*ai\b)))|senior(?![\s-]+living\b)|sr\.?|head\s+of|partner)\b/i.test(afterBridge)) {
       return 'senior';
     }
   }

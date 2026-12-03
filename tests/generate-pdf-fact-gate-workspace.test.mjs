@@ -33,7 +33,7 @@ for (const file of [
   'cv-sections-core.mjs', 'path-resolver.mjs',
 ]) copyFileSync(join(ROOT, file), join(code, file));
 mkdirSync(join(code, 'lib'), { recursive: true });
-for (const file of ['is-main-module.mjs', 'page-format.mjs', 'browser-launch.mjs', 'dir-lock.mjs', 'yaml-document.mjs', 'local-today.mjs', 'cv-markdown.mjs', 'pdf-index.mjs', 'docx-text.mjs', 'docx-zip.mjs']) {
+for (const file of ['is-main-module.mjs', 'page-format.mjs', 'browser-launch.mjs', 'dir-lock.mjs', 'yaml-document.mjs', 'local-today.mjs', 'cv-markdown.mjs', 'pdf-index.mjs', 'docx-text.mjs', 'docx-zip.mjs', 'rename-retry.mjs', 'lock-path.mjs', 'cv-section-aliases.mjs']) {
   copyFileSync(join(ROOT, 'lib', file), join(code, 'lib', file));
 }
 linkRepoPackage(code, 'js-yaml');
