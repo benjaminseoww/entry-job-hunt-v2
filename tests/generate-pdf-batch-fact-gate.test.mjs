@@ -35,7 +35,7 @@ for (const file of [
   'cv-sections-core.mjs', 'path-resolver.mjs',
 ]) copyFileSync(join(ROOT, file), join(sandbox, file));
 mkdirSync(join(sandbox, 'lib'), { recursive: true });
-for (const file of ['is-main-module.mjs', 'page-format.mjs', 'pdf-index.mjs', 'dir-lock.mjs', 'yaml-document.mjs', 'docx-text.mjs', 'docx-zip.mjs', 'browser-launch.mjs', 'local-today.mjs', 'cv-markdown.mjs']) {
+for (const file of ['is-main-module.mjs', 'page-format.mjs', 'pdf-index.mjs', 'dir-lock.mjs', 'yaml-document.mjs', 'docx-text.mjs', 'docx-zip.mjs', 'browser-launch.mjs', 'local-today.mjs', 'cv-markdown.mjs', 'rename-retry.mjs', 'lock-path.mjs', 'cv-section-aliases.mjs']) {
   copyFileSync(join(ROOT, 'lib', file), join(sandbox, 'lib', file));
 }
 mkdirSync(join(sandbox, 'data'), { recursive: true });
