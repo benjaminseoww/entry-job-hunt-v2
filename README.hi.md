@@ -16,6 +16,7 @@
   <a href="README.ru.md">Русский</a> |
   <a href="README.pl.md">Polski</a> |
   <a href="README.da.md">Dansk</a> |
+  <a href="README.nb.md">Norsk (bokmål)</a> |
   <a href="README.ta.md">தமிழ்</a> |
   <a href="README.ar.md">العربية</a> |
   <a href="README.hi.md">हिन्दी</a> |
@@ -26,7 +27,7 @@
 
 <!-- The non-breaking spaces (&nbsp;) and word joiners (&#8288;) below decide where each line wraps on a phone. Keep them when editing. -->
 
-<p align="center"><a href="https://github.com/santifer"><img src="docs/avatar-santifer.png" width="48" height="48" align="middle" alt="Santiago Fernández de Valderrama Aparicio"></a>&nbsp;&nbsp;<a href="https://github.com/santifer"><strong>@santifer</strong></a> द्वारा बनाया गया,&nbsp;&nbsp;<a href="https://github.com/career-ops-hq/career-ops/blob/main/README.hi.md#builders"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/builders-stack-dark.svg"><img src="docs/builders-stack-light.svg" alt="" height="32" align="middle"></picture></a>&nbsp;&nbsp;<a href="https://github.com/career-ops-hq/career-ops/blob/main/README.hi.md#builders">700+ योगदानकर्ताओं</a> के साथ</p>
+<p align="center"><a href="https://github.com/santifer"><img src="docs/avatar-santifer.png" width="48" height="48" align="middle" alt="Santiago Fernández de Valderrama Aparicio"></a>&nbsp;&nbsp;<a href="https://github.com/santifer"><strong>@santifer</strong></a> द्वारा बनाया गया,&nbsp;&nbsp;<a href="https://github.com/career-ops-hq/career-ops/blob/main/README.hi.md#builders"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/builders-stack-dark.svg"><img src="docs/builders-stack-light.svg" alt="" height="32" align="middle"></picture></a>&nbsp;&nbsp;<a href="https://github.com/career-ops-hq/career-ops/blob/main/README.hi.md#builders">900+ योगदानकर्ताओं</a> के साथ</p>
 
 <p align="center">
 <strong>महीनों तक CV भेजता रहा, जवाब में सिर्फ़&nbsp;खामोशी।</strong><br>
@@ -153,7 +154,7 @@ career-ops उम्मीदवारों के लिए हमेशा �
 - **आप नहीं?** यह आपके असली CV के मुकाबले रोल को स्कोर करता है और कमज़ोर फ़िट को छोड़ने को कहता है। आप इसे ओवरराइड कर सकते हैं।
 - **करने लायक?** यह CV, कवर लेटर और जवाबों का ड्राफ़्ट बनाता है। आप उन्हें पढ़ते हैं। आप उन्हें भेजते हैं।
 - **किससे बात करूँ?** यह सही व्यक्ति ढूँढता है और संदेश का ड्राफ़्ट बनाता है। इसे कभी भेजता नहीं।
-- **यह सब जाता कहाँ है?** हर आवेदन आपकी मशीन पर रहता है। हमारे पास कुछ भी अपलोड नहीं होता।
+- **यह सब जाता कहाँ है?** हर आवेदन आपकी मशीन पर रहता है।
 - **मुझे क्या सीखना चाहिए?** लगातार कई "ना" के बाद, यह कमी का नाम बताता है।
 
 शुरुआती रन खुरदुरे होते हैं। यह अभी आपको जानता नहीं। इससे बात करें: आपका CV, आप क्या चाहते हैं, क्या नहीं। इसे एक रिक्रूटर का पहला हफ़्ता समझें।
@@ -164,7 +165,6 @@ career-ops उम्मीदवारों के लिए हमेशा �
 
 - **आवेदन अपने आप सबमिट करना।** यह हर फ़ील्ड के जवाब का ड्राफ़्ट बनाता है; आप जाँचते हैं और Submit दबाते हैं। स्क्रिप्ट कभी POST नहीं करती (`prepare-application.mjs`)।
 - **ईमेल भेजना।** सिर्फ़ ड्राफ़्ट। इस पूरे कोडबेस में कहीं भी मेल भेजने का कोई ज़रिया नहीं है।
-- **बाहर डेटा भेजना।** कोई टेलीमेट्री नहीं, हमारा कोई बैकएंड नहीं। आपका CV आपकी मशीन से सीधे आपके चुने हुए AI प्रोवाइडर तक जाता है, और कहीं नहीं। एकमात्र सार्वजनिक रिकॉर्ड यही रिपॉज़िटरी है: `HIRED.md` और इसके issues।
 - **4.0/5 से नीचे आवेदन के लिए धकेलना।** यह आपको मना करेगा। आप इसे नज़रअंदाज़ कर सकते हैं, और यह बता देगा।
 
 यह आपके CV को दोबारा लिखता है; उसे कभी गढ़ना नहीं चाहिए। कोड में एक जाँच ऐसी PDF को रोक देती है जिसके आँकड़े या तथ्य न आपके CV में हैं, न आपके article digest में, लेकिन दोबारा लिखे गए हर वाक्य को यह अभी नहीं परख सकती। भेजने से पहले हर CV पढ़ें। विवरण [FAQ](#अक्सर-पूछे-जाने-वाले-प्रश्न-faq) में।
@@ -400,7 +400,7 @@ grok
 /career-ops tracker
 ```
 
-हेडलेस बैच वर्कर्स के लिए `grok -p "prompt"` इस्तेमाल करें (टूल एक्ज़ीक्यूशन को अपने आप मंज़ूर करने के लिए `--yolo` जोड़ें)।
+हेडलेस बैच वर्कर्स के लिए `grok -p "prompt"` इस्तेमाल करें।
 
 ## Pi Integration
 
@@ -424,12 +424,13 @@ pi
 ### वन-शॉट Pi (`pi -p`)
 
 ```bash
-pi -p "Evaluate this JD with career-ops auto-pipeline: https://company.com/jobs/123"
-pi -p "Run career-ops scan mode and summarize new matches."
-pi -p "Run career-ops tracker mode and summarize the current statuses."
+pi -p --no-approve --no-skills --skill .agents/skills/career-ops "/skill:career-ops scan"
+pi -p --no-approve --no-skills --skill .agents/skills/career-ops "/skill:career-ops tracker"
 ```
 
-अगर Pi का कोई बिल्ड प्रोजेक्ट संसाधनों को भरोसे के फ़ैसले के पीछे रखता है, तो रिपॉज़िटरी के अंदर एक बार `/trust` चलाएँ और `pi` को दोबारा शुरू करें ताकि प्रोजेक्ट स्किल लोड हो जाए (`/trust` आगे के Pi प्रोसेस पर लागू होता है), या `-a` के साथ शुरू करें, जो सिर्फ़ एक रन पर भरोसा करता है और उसमें रीस्टार्ट की ज़रूरत नहीं होती।
+इसके लिए Pi 0.79.1 या नया वर्ज़न चाहिए। `--skill` career-ops राउटर को रजिस्टर करता है, और प्रॉम्प्ट की शुरुआत में `/skill:career-ops` लिखने से Pi पूरा राउटर प्रॉम्प्ट में डाल देता है (सादे प्रॉम्प्ट में मॉडल को सिर्फ़ स्किल का नाम और विवरण दिखता है)। `--no-approve` इस रन के लिए फ़ोल्डर को अविश्वसनीय मानता है, भले ही आपने पहले उस पर भरोसा किया हो। इससे चेकआउट के प्रोजेक्ट एक्सटेंशन वर्कर में नहीं चलते। इंटरैक्टिव `pi` में स्किल अपने-आप मिले, इसके लिए रिपॉज़िटरी के अंदर एक बार `/trust` चलाएँ और `pi` को दोबारा शुरू करें (`/trust` आगे के Pi प्रोसेस पर लागू होता है)। किसी वर्कर को `-a` न दें: यह उस रन के लिए सारे प्रोजेक्ट संसाधनों पर भरोसा करता है और प्रोजेक्ट के एक्सटेंशन बिना पूछे चलाता है।
+
+Pi किसी भी टूल कॉल से पहले नहीं पूछता, और उसके डिफ़ॉल्ट टूल में bash, edit और write शामिल हैं। वेब इवैल्यूएशन, रिसर्च, कवर लेटर और CV PDF वाले वर्कर बिना write टूल के चलाता है, इसलिए इन्हें हेडलेस Pi में न चलाएँ: न `oferta`, न `auto-pipeline` (जो उसी रन में PDF भी बनाता है), न बैच, न `cover`, न `pdf`। इनके लिए वेब UI में Claude Code चुनें, जिसकी हर-टूल deny सूचियाँ हर वर्कर की अनुमति से मेल खाती हैं, या कोई इंटरैक्टिव `pi` सत्र इस्तेमाल करें जिस पर आपकी नज़र हो। Pi 0.79.0 अविश्वसनीय फ़ोल्डर में `AGENTS.md` लोड नहीं करता, और Pi 0.54.0 से 0.78.x तक बिना पूछे प्रोजेक्ट एक्सटेंशन चलाते हैं, इसलिए Pi को अपडेट करें ([docs/SUPPORTED_CLIS.md](docs/SUPPORTED_CLIS.md))।
 
 ### स्टैंडअलोन Gemini API स्क्रिप्ट (CLI इंस्टॉल की ज़रूरत नहीं)
 
@@ -636,7 +637,7 @@ Wikidata: [Santiago Fernández de Valderrama Aparicio](https://www.wikidata.org/
 
 **career-ops एक लोकल, ओपन सोर्स टूल है, होस्टेड सेवा नहीं।** इस सॉफ़्टवेयर का इस्तेमाल करके आप स्वीकार करते हैं:
 
-1. **आपका डेटा आपके नियंत्रण में है।** आपका CV, संपर्क जानकारी और व्यक्तिगत डेटा आपकी मशीन पर रहता है और सीधे आपके चुने हुए AI प्रोवाइडर (Anthropic, OpenAI आदि) को भेजा जाता है। हम आपका कोई डेटा इकट्ठा, संग्रहित या एक्सेस नहीं करते।
+1. **आपका डेटा आपके नियंत्रण में है।** आपका CV, संपर्क जानकारी और व्यक्तिगत डेटा आपकी मशीन पर रहता है और सीधे आपके चुने हुए AI प्रोवाइडर (Anthropic, OpenAI आदि) को भेजा जाता है।
 2. **AI आपके नियंत्रण में है।** डिफ़ॉल्ट प्रॉम्प्ट AI को आवेदन अपने आप सबमिट न करने का निर्देश देते हैं, लेकिन AI मॉडल अप्रत्याशित व्यवहार कर सकते हैं। अगर आप प्रॉम्प्ट बदलते हैं या अलग मॉडल इस्तेमाल करते हैं, तो जोखिम आपका है। **सबमिट करने से पहले AI-जनित सामग्री की सटीकता हमेशा जाँचें।**
 3. **तीसरे पक्ष की शर्तों का पालन आप करते हैं।** आपको यह टूल उन करियर पोर्टलों (Greenhouse, Lever, Workday, LinkedIn आदि) की सेवा शर्तों के अनुसार इस्तेमाल करना होगा जिनसे आप जुड़ते हैं। इस टूल का इस्तेमाल नियोक्ताओं को स्पैम करने या ATS सिस्टम पर बोझ डालने के लिए न करें।
 4. **कोई गारंटी नहीं।** मूल्यांकन सिफ़ारिशें हैं, सत्य नहीं। AI मॉडल कौशल या अनुभव गढ़ सकते हैं। रोज़गार के नतीजों, अस्वीकृत आवेदनों, खाता प्रतिबंधों या किसी अन्य परिणाम के लिए लेखक ज़िम्मेदार नहीं हैं।
@@ -661,6 +662,8 @@ career-ops से नौकरी मिली? [अपनी कहानी �
 ब्रांड [Trademark Policy](TRADEMARK.md) से शासित हैं: सामुदायिक उपयोग के लिए
 उदार, व्यावसायिक उत्पाद नामकरण और समर्थन के लिए
 आरक्षित।
+
+कोड MIT के तहत है; [`employers/`](employers/) का डेटा [CC BY 4.0](employers/LICENSE) के तहत है।
 
 ## स्टार इतिहास
 

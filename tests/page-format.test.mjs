@@ -131,15 +131,17 @@ test('the owner pins its own values', () => {
 });
 
 test('the web agrees with the CLI about the sheet', async (t) => {
-  // web/src/lib/page-formats.mjs keeps its own copy of these two constants, and
+  // web/src/lib/page-formats.mjs keeps its own copy of these constants, and
   // wiring it to this module means loading it at runtime, so it stays out of
   // scope here. The two agree today and nothing says they still will, which is
-  // the drift this file exists to stop, one boundary out. It costs two lines.
+  // the drift this file exists to stop, one boundary out. It costs three lines.
   const webOwner = join(ROOT, 'web', 'src', 'lib', 'page-formats.mjs');
   if (!existsSync(webOwner)) return t.skip('this checkout carries no web/');
   const web = await import(pathToFileURL(webOwner).href);
   assert.equal(web.DEFAULT_PAGE_FORMAT, DEFAULT_PAGE_FORMAT);
   assert.deepEqual([...web.PAGE_FORMATS].sort(), [...PAGE_FORMATS].sort());
+  // The width the web's pdf prompt tells its agent to lay the body out at.
+  assert.deepEqual(web.PAGE_WIDTHS, PAGE_WIDTHS);
 });
 
 // --- the four consumers -------------------------------------------------
@@ -256,7 +258,7 @@ function coverSandbox() {
   mkdirSync(join(dir, 'providers'), { recursive: true });
   mkdirSync(join(dir, 'templates'), { recursive: true });
   mkdirSync(join(dir, 'output'), { recursive: true });
-  for (const f of ['generate-cover-letter.mjs', 'verify-cv-facts.mjs', 'cv-templates.mjs', 'path-resolver.mjs']) {
+  for (const f of ['generate-cover-letter.mjs', 'verify-cv-facts.mjs', 'cv-lexicons.mjs', 'cv-templates.mjs', 'path-resolver.mjs']) {
     copyFileSync(join(ROOT, f), join(dir, f));
   }
   copyFileSync(join(ROOT, 'lib', 'is-main-module.mjs'), join(dir, 'lib', 'is-main-module.mjs'));
@@ -279,7 +281,13 @@ function coverSandbox() {
   // assertion below and not on a missing module. Resolving early is the quiet
   // form of this bug: it reads no profile path, so every letter gets the
   // project default while its CV keeps the user's configured size.
+  copyFileSync(join(ROOT, 'lib', 'output-names.mjs'), join(dir, 'lib', 'output-names.mjs'));
+  copyFileSync(join(ROOT, 'lib', 'ascii-fold.mjs'), join(dir, 'lib', 'ascii-fold.mjs'));
   copyFileSync(join(ROOT, 'lib', 'page-format.mjs'), join(dir, 'lib', 'page-format.mjs'));
+  // lib/cv-section-aliases.mjs holds the section-title table generate-pdf.mjs imports.
+  copyFileSync(join(ROOT, 'lib', 'cv-section-aliases.mjs'), join(dir, 'lib', 'cv-section-aliases.mjs'));
+  // lib/cv-markdown.mjs reads cv.md's Pandoc headings for the section checks.
+  copyFileSync(join(ROOT, 'lib', 'cv-markdown.mjs'), join(dir, 'lib', 'cv-markdown.mjs'));
   copyFileSync(
     join(ROOT, 'templates', 'cover-letter-template.html'),
     join(dir, 'templates', 'cover-letter-template.html'),

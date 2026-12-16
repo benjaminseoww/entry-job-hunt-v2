@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, FileText, Loader2, RotateCcw, Undo2 } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -9,13 +9,15 @@ import { CvPdfFileActions } from "@/components/cv-pdf-file-actions";
 import { pipelineQuery } from "@/lib/pipeline-navigation.mjs";
 import { arrange, renderBlocks, type BlockTree } from "@/lib/cv-studio/html-blocks.mjs";
 import { applyRecordedEdit, emptyEdits, isStudioUndoKey, resolveStudio, studioReducer, type StudioAction, type StudioDoc, type StudioEdits } from "@/lib/cv-studio/studio.mjs";
-import { editSaveStatus, inflightEdits, postWroteEdits, shouldPutAfterPost, shouldSendEdits } from "@/lib/cv-studio/put-order.mjs";
+import { editSaveStatus, inflightEdits, ownsStatus, postWroteEdits, shouldPutAfterPost, shouldSendEdits } from "@/lib/cv-studio/put-order.mjs";
 import { SectionCard } from "./section-card";
-import { CvPreview } from "./cv-preview";
+import { PageEstimate, ReferencePanel } from "./reference-panel";
 import { CoverageMeter } from "./coverage-meter";
 import { SAVE_ERRORS, studioErrorMessage } from "@/lib/studio-errors.mjs";
 
-type Loaded = { ok: true; reportNum: string; company: string; file: string; tree: BlockTree; doc: StudioDoc; edits: StudioEdits; stale: boolean; hasBase: boolean };
+export type StudioReference = { jd: ReactNode; report: ReactNode };
+
+type Loaded = { ok: true; reportNum: string; company: string; file: string; tree: BlockTree; doc: StudioDoc; edits: StudioEdits; stale: boolean; hasBase: boolean; pdfExport?: { ok: false; error: string } | null };
 type LoadState = { kind: "loading" } | { kind: "error"; reason: string } | { kind: "ready"; data: Loaded };
 type SaveState =
   | { kind: "idle" }
@@ -34,7 +36,7 @@ const REASONS: Record<string, { title: string; body: string }> = {
 const STALE = SAVE_ERRORS.stale;
 const KEEPALIVE_BYTES = 60_000;
 
-export function CvStudio({ n }: { n: string }) {
+export function CvStudio({ n, reference }: { n: string; reference: StudioReference }) {
   const listQuery = pipelineQuery(useSearchParams().toString());
   const reportHref = `/pipeline/${encodeURIComponent(n)}${listQuery ? `?${listQuery}` : ""}`;
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
@@ -61,12 +63,12 @@ export function CvStudio({ n }: { n: string }) {
           <p className="mt-2 text-sm text-muted">{REASONS[load.reason]?.body ?? "Reload the page to try again."}</p>
         </div>
       )}
-      {load.kind === "ready" && <Studio n={n} data={load.data} />}
+      {load.kind === "ready" && <Studio n={n} data={load.data} reference={reference} />}
     </div>
   );
 }
 
-function Studio({ n, data }: { n: string; data: Loaded }) {
+function Studio({ n, data, reference }: { n: string; data: Loaded; reference: StudioReference }) {
   const { doc, tree } = data;
   const [edits, dispatchEdit] = useReducer((e: StudioEdits, a: StudioAction) => studioReducer(e, a, doc), data.edits);
   const history = useRef<StudioEdits[]>([]);
@@ -96,7 +98,9 @@ function Studio({ n, data }: { n: string; data: Loaded }) {
     editsRef.current = prev;
     dispatchEdit({ type: "replace", edits: prev });
   }, []);
-  const [save, setSave] = useState<SaveState>({ kind: "idle" });
+  const rejectedOnLoad = data.pdfExport?.ok === false;
+  const [pdfRejected, setPdfRejected] = useState(rejectedOnLoad);
+  const [save, setSave] = useState<SaveState>(rejectedOnLoad ? { kind: "failed", error: data.pdfExport?.error ?? "Saving failed." } : { kind: "idle" });
   const [autosaveError, setAutosaveError] = useState<string | null>(null);
   const resolved = useMemo(() => resolveStudio(doc, edits), [doc, edits]);
   const html = useMemo(() => renderBlocks(tree, resolved.view, { added: resolved.added }), [tree, resolved]);
@@ -126,6 +130,9 @@ function Studio({ n, data }: { n: string; data: Loaded }) {
   );
 
   const savedJsonRef = useRef(JSON.stringify(data.edits));
+  // The action that started last owns the notice. A save that returns after
+  // Reset still records its edits, and it does not put its notice back.
+  const statusEpoch = useRef(0);
   const autosaveUncertainRef = useRef(false);
   const savingJsonRef = useRef<string | null>(null);
   const postingJsonRef = useRef<string | null>(null);
@@ -191,10 +198,18 @@ function Studio({ n, data }: { n: string; data: Loaded }) {
   }, [edits, putEdits]);
 
   const editsJson = JSON.stringify(edits);
-  const editStatus = editSaveStatus(savedJsonRef.current, editsJson, savingJsonRef.current, postingJsonRef.current, autosaveUncertainRef.current);
+  const editStatus = editSaveStatus(savedJsonRef.current, editsJson, savingJsonRef.current, postingJsonRef.current, autosaveUncertainRef.current, pdfRejected);
 
   const saveForApply = useCallback(async () => {
-    setSave({ kind: "saving" });
+    statusEpoch.current += 1;
+    const epoch = statusEpoch.current;
+    const publishStatus = (next: SaveState) => {
+      if (ownsStatus(epoch, statusEpoch.current)) setSave(next);
+    };
+    const publishRejected = (rejected: boolean) => {
+      if (ownsStatus(epoch, statusEpoch.current)) setPdfRejected(rejected);
+    };
+    publishStatus({ kind: "saving" });
     const sent = edits;
     const serialized = JSON.stringify(sent);
     // Save for apply writes this payload before it renders. Undo can put the
@@ -216,15 +231,22 @@ function Studio({ n, data }: { n: string; data: Loaded }) {
       }
       if (shouldPutAfterPost(wrote, serialized, JSON.stringify(editsRef.current))) putEdits(editsRef.current, false);
       if (body.superseded) {
-        setSave({ kind: "failed", error: "A newer edit was saved while this one was sending. Save again to export the latest." });
+        publishStatus({ kind: "failed", error: "A newer edit was saved while this one was sending. Save again to export the latest." });
         return;
       }
       if (!r.ok || !body.pdf) {
+<<<<<<< HEAD
         setSave({ kind: "failed", error: studioErrorMessage(body, "Saving failed.") });
+=======
+        publishRejected(true);
+        publishStatus({ kind: "failed", error: SAVE_ERRORS[body.error ?? ""] ?? body.error ?? "Saving failed." });
+>>>>>>> career-ops-v2.0.0
       } else if (latestEdits.current !== sent) {
-        setSave({ kind: "outdated", pdf: body.pdf });
+        publishRejected(false);
+        publishStatus({ kind: "outdated", pdf: body.pdf });
       } else {
-        setSave({ kind: "saved", pdf: body.pdf, indexed: body.indexed === true, warnings: body.warnings ?? [] });
+        publishRejected(false);
+        publishStatus({ kind: "saved", pdf: body.pdf, indexed: body.indexed === true, warnings: body.warnings ?? [] });
       }
     } catch {
       // The response never arrived. The server may already have stored this
@@ -232,7 +254,7 @@ function Studio({ n, data }: { n: string; data: Loaded }) {
       // later undo is measured against the write that may have landed.
       putEdits(editsRef.current, true);
       if (postingJsonRef.current === serialized) postingJsonRef.current = null;
-      setSave({ kind: "failed", error: "Saving failed. Is the dashboard still running?" });
+      publishStatus({ kind: "failed", error: "Saving failed. Is the dashboard still running?" });
     }
   }, [edits, putEdits, send]);
 
@@ -247,6 +269,28 @@ function Studio({ n, data }: { n: string; data: Loaded }) {
     window.addEventListener("keydown", undoShortcut);
     return () => window.removeEventListener("keydown", undoShortcut);
   }, [undo]);
+
+  const resetStudio = useCallback(() => {
+    statusEpoch.current += 1;
+    const epoch = statusEpoch.current;
+    recordEdit({ type: "reset" });
+    setSave({ kind: "idle" });
+    void send("POST", { op: "restore-full-pdf" }).then(async (r) => {
+      if (!ownsStatus(epoch, statusEpoch.current)) return;
+      if (!r.ok) throw new Error("restore-full-pdf failed");
+      const body = (await r.json().catch(() => ({}))) as { restored?: boolean; reason?: string };
+      if (!ownsStatus(epoch, statusEpoch.current)) return;
+      if (body.reason === "missing") {
+        setSave({ kind: "failed", error: "Reset cleared the preview. Apply still has the shortened PDF, because the full PDF is not on disk." });
+        return;
+      }
+      setPdfRejected(false);
+      setSave({ kind: "idle" });
+    }).catch(() => {
+      if (!ownsStatus(epoch, statusEpoch.current)) return;
+      setSave({ kind: "failed", error: "Reset cleared the preview. Apply may still have the shortened PDF." });
+    });
+  }, [recordEdit, send]);
 
   const changed = doc.sections.flatMap((s) => s.items.flatMap((i) => i.bullets)).filter((b) => b.change !== "same").length;
   const pdfHref = `/api/cv-pdf?n=${encodeURIComponent(data.reportNum)}`;
@@ -267,7 +311,7 @@ function Studio({ n, data }: { n: string; data: Loaded }) {
           <button type="button" onClick={undo} disabled={!canUndo} className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs text-muted transition-colors hover:border-brand/40 hover:text-brand-text disabled:opacity-40">
             <Undo2 className="size-3.5" /> Undo
           </button>
-          <button onClick={() => recordEdit({ type: "reset" })} className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs text-muted transition-colors hover:border-brand/40 hover:text-brand-text">
+          <button type="button" onClick={resetStudio} className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs text-muted transition-colors hover:border-brand/40 hover:text-brand-text">
             <RotateCcw className="size-3.5" /> Reset
           </button>
           <p role="status" className="text-xs text-muted">{editStatus}</p>
@@ -307,15 +351,73 @@ function Studio({ n, data }: { n: string; data: Loaded }) {
       {save.kind === "failed" && <Notice tone="error">{save.error}</Notice>}
       {autosaveError && <Notice tone="error">{autosaveError}</Notice>}
 
-      <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)]">
-        <div className="space-y-4">
-          <CoverageMeter coverage={resolved.coverage} dropped={dropped} />
-          {arrange(doc.sections, edits.order.root).map((s, k, all) => (
-            <SectionCard key={s.id} n={n} section={s} edits={edits} hidden={resolved.view.hidden} dispatch={recordEdit} siblings={all.map((x) => x.id)} first={k === 0} last={k === all.length - 1} />
+      <StudioLayout
+        editor={
+          <>
+            <CoverageMeter coverage={resolved.coverage} dropped={dropped} />
+            {arrange(doc.sections, edits.order.root).map((s, k, all) => (
+              <SectionCard key={s.id} n={n} section={s} edits={edits} hidden={resolved.view.hidden} dispatch={recordEdit} siblings={all.map((x) => x.id)} first={k === 0} last={k === all.length - 1} />
+            ))}
+          </>
+        }
+        html={html}
+        reference={reference}
+      />
+    </>
+  );
+}
+
+const WIDE = "(min-width: 64rem)";
+const subscribeWide = (onChange: () => void) => {
+  const query = window.matchMedia(WIDE);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+};
+
+/**
+ * Editor and reference side by side from the lg breakpoint. Below it one shows
+ * at a time, picked with the Edit CV / Reference switch, and the page estimate
+ * sits beside the switch so it stays in view while editing. The view only
+ * changes what is shown: the editor and every reference panel stay mounted, so
+ * an unsaved edit, the undo history and the preview survive a switch.
+ */
+function StudioLayout({ editor, html, reference }: { editor: ReactNode; html: string; reference: StudioReference }) {
+  const [view, setView] = useState<"edit" | "reference">("edit");
+  const [pages, setPages] = useState<number | null>(null);
+  const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE).matches, () => true);
+  // Out of sight, not display:none, so the preview keeps measuring pages.
+  const referenceAway = !wide && view === "edit";
+  return (
+    <>
+      <div className="mt-5 flex flex-wrap items-center gap-3 lg:hidden">
+        <div role="group" aria-label="Studio view" className="inline-flex rounded-full border border-border bg-surface/70 p-0.5">
+          {([["edit", "Edit CV"], ["reference", "Reference"]] as const).map(([v, text]) => (
+            <button
+              key={v}
+              type="button"
+              aria-pressed={view === v}
+              onClick={() => setView(v)}
+              className={cn(
+                "min-h-[40px] rounded-full px-4 text-sm font-medium transition-colors motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand",
+                view === v ? "bg-brand text-brand-foreground" : "text-muted hover:text-foreground",
+              )}
+            >
+              {text}
+            </button>
           ))}
         </div>
-        <div className="lg:sticky lg:top-4 lg:self-start">
-          <CvPreview html={html} />
+        {view === "edit" && pages !== null && <PageEstimate pages={pages} testId="studio-page-estimate-narrow" />}
+      </div>
+      <div className="relative mt-5 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)]">
+        <section aria-label="CV editor" className={cn("min-w-0 space-y-4", view === "reference" && "max-lg:hidden")}>
+          {editor}
+        </section>
+        <div
+          inert={referenceAway}
+          aria-hidden={referenceAway || undefined}
+          className={cn("min-w-0 lg:sticky lg:top-4 lg:self-start", referenceAway && "pointer-events-none absolute inset-x-0 top-0 h-0 overflow-hidden")}
+        >
+          <ReferencePanel html={html} jd={reference.jd} report={reference.report} pages={pages} onPages={setPages} />
         </div>
       </div>
     </>

@@ -23,7 +23,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
 import { loadYaml } from './lib/yaml-document.mjs';
-import { outputLanguageInstruction, parseOutputLanguage } from './profile-language.mjs';
+import { redactKey as redactKeyWith } from './lib/redact-key.mjs';
+import { untrustedInput } from './lib/untrusted-input.mjs';
+import { outputLanguageInstruction, parseModesDir, parseOutputLanguage } from './profile-language.mjs';
 import { TSV_ADDITION_HEADER } from './tracker-parse.mjs';
 import { normalizedTrackerScore } from './lib/tracker-addition.mjs';
 import {
@@ -31,6 +33,7 @@ import {
 } from './reserve-report-num.mjs';
 import { TokenAccumulator, formatBreakdown, normalizeOpenAIUsage } from './utils/token-tracker.mjs';
 import { anonymizeContext } from './utils/privacy-filter.mjs';
+import { assembleEvalModeText, describeEvalModeFiles, resolveEvalModeFiles } from './lib/eval-mode-files.mjs';
 import { DEFAULT_USER_AGENT } from './user-agent.mjs';
 import { buildTitleFilter } from './title-keywords.mjs';
 import {
@@ -48,7 +51,12 @@ import { fetchJdViaKnownApi } from './browser-extract.mjs';
 import { HYDRATING_CODES, extractApplyControls, postingIdentity } from './liveness-browser.mjs';
 import { installPiiInterceptor } from './lib/pii-interceptor.mjs';
 import { assertLlmRequestAllowed } from './lib/llm-outbound.mjs';
+import { guardPosting, withIntegrityLine } from './posting-guard.mjs';
+import { APPLY_MIN } from './lib/score-action.mjs';
 import { browserLaunchOptions } from './lib/browser-launch.mjs';
+import { rejectPrivateOrInvalid, validateUrlSecurity } from './liveness-browser.mjs';
+import { fetchResponse } from './providers/_http.mjs';
+import { cutText } from './lib/cut-text.mjs';
 
 // Ambient privacy guard over global fetch. Installed explicitly here (rather
 // than relying on NODE_OPTIONS) so the OpenRouter path is guarded in a plain
@@ -82,8 +90,18 @@ function loadEnvFile() {
 // Constants
 // ---------------------------------------------------------------------------
 const OPENROUTER_API_URL = 'https://openrouter.ai/api/v1/chat/completions';
+
+// Text from the gateway is untrusted output, and it is the one place a request's
+// own key can come back out: an error body, or a 200 carrying an error event,
+// can quote the Authorization value. Redact before printing, and before
+// truncating so a long key cannot survive in pieces (#7807, #7711).
+const redactKey = (text) => redactKeyWith(text, process.env.OPENROUTER_API_KEY || '');
 const OPENROUTER_MODELS_URL = 'https://openrouter.ai/api/v1/models';
-const MAX_TOKENS = 8192;
+// Output cap sent as max_tokens. CAREER_OPS_MAX_TOKENS overrides it, the variable
+// openai-eval.mjs and openai-tailor.mjs already read: a reasoning model (glm-5.3,
+// a thinking Qwen) can spend all 8192 tokens reasoning and leave the reply empty,
+// while a full A-G report plus that reasoning fits in openai-eval's 32768.
+const DEFAULT_MAX_TOKENS = 8192;
 const RATE_LIMIT_DELAY_MS = 2500;  // pause between requests on free tier
 const DEFAULT_MODEL_TIMEOUT_MS = 120_000;
 // setTimeout() treats delays above 2^31-1 ms as 1 ms, so larger overrides are rejected.
@@ -100,6 +118,21 @@ const getModelTimeoutMs = () =>
   parseTimeoutOverride(process.env.CAREER_OPS_TIMEOUT_MS) ??
   parseTimeoutOverride(process.env.OPENROUTER_TIMEOUT_MS) ??
   DEFAULT_MODEL_TIMEOUT_MS;
+// Same rules as openai-eval: empty means unset, digits only (so "8k" is not read
+// as 8). An invalid value warns once and keeps the default instead of failing
+// every model in the rotation. Resolved on each call, like the timeout.
+let warnedMaxTokens = null;
+const getMaxTokens = () => {
+  const raw = process.env.CAREER_OPS_MAX_TOKENS?.trim();
+  if (!raw) return DEFAULT_MAX_TOKENS;
+  const parsed = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
+  if (warnedMaxTokens !== raw) {
+    warnedMaxTokens = raw;
+    console.warn(`⚠️  Invalid CAREER_OPS_MAX_TOKENS: "${raw}" (must be a positive integer of output tokens); using ${DEFAULT_MAX_TOKENS}.`);
+  }
+  return DEFAULT_MAX_TOKENS;
+};
 
 // ---------------------------------------------------------------------------
 // Quota & response validation errors
@@ -395,6 +428,25 @@ export function buildCachedSystemMessage(systemPrompt) {
   };
 }
 
+// A reply that stopped for any reason other than "stop" is incomplete, the rule
+// openai-eval follows since #3949: cut off at max_tokens ("length"), filtered
+// ("content_filter"), or ended by a provider error ("error"). Its text can
+// still carry every block heading and the score line validateEvaluationResponse
+// checks, so it would be saved as the report. A reply with no finish_reason is
+// accepted: some servers omit the field, and nothing then says it stopped early.
+//
+// It runs before the empty-content check: a reasoning model that spends the
+// whole cap thinking answers with empty content and finish_reason "length",
+// and "Empty response" would hide that raising CAREER_OPS_MAX_TOKENS fixes it.
+function assertReplyFinished(data, maxTokens = getMaxTokens()) {
+  const reason = data.choices?.[0]?.finish_reason;
+  if (reason == null || reason === 'stop') return;
+  const hint = reason === 'length'
+    ? ` (cut off at max_tokens ${maxTokens}; raise CAREER_OPS_MAX_TOKENS for a reasoning model)`
+    : '';
+  throw new Error(`Incomplete reply: finish_reason "${String(reason).slice(0, 40)}"${hint}`);
+}
+
 // ---------------------------------------------------------------------------
 // OpenRouter API call — automatic model rotation with fallback
 // ---------------------------------------------------------------------------
@@ -412,13 +464,14 @@ async function callOpenRouter(systemPrompt, userMessage) {
   if (pinnedModel) {
     activeModel = pinnedModel;
     process.stdout.write(`[model] ${pinnedModel} (pinned) ... `);
+    const maxTokens = getMaxTokens();
     const body = JSON.stringify({
       model: pinnedModel,
       messages: [
         buildCachedSystemMessage(systemPrompt),
         { role: 'user', content: userMessage },
       ],
-      max_tokens: MAX_TOKENS,
+      max_tokens: maxTokens,
     });
     const ctrl = new AbortController();
     const timeoutMs = getModelTimeoutMs();
@@ -441,19 +494,20 @@ async function callOpenRouter(systemPrompt, userMessage) {
       if (!resp.ok) {
         const t = await resp.text();
         if (isDailyQuotaExhausted(resp.status, t)) {
-          throw new QuotaExhaustedError(`OpenRouter daily free-tier quota exhausted (${t.slice(0, 120)})`);
+          throw new QuotaExhaustedError(`OpenRouter daily free-tier quota exhausted (${redactKey(t).slice(0, 120)})`);
         }
-        throw new Error(`HTTP ${resp.status}: ${t.slice(0, 120)}`);
+        throw new Error(`HTTP ${resp.status}: ${redactKey(t).slice(0, 120)}`);
       }
       const data = await resp.json();
-      if (data.error) throw new Error(data.error.message);
+      if (data.error) throw new Error(redactKey(data.error.message));
+      assertReplyFinished(data, maxTokens);
       const content = data.choices?.[0]?.message?.content ?? '';
       if (!content) throw new Error('Empty response');
       console.log('OK');
       const usage = normalizeOpenAIUsage(data.usage);
       return { content, usage };
     } catch (e) {
-      if (e.name === 'AbortError') throw new Error(`Pinned model timed out after ${timeoutMs / 1000}s`);
+      if (e.name === 'AbortError') throw new Error(`Pinned model timed out after ${timeoutMs / 1000}s (set CAREER_OPS_TIMEOUT_MS to wait longer)`);
       throw e;
     } finally {
       clearTimeout(timerId);
@@ -478,13 +532,14 @@ async function callOpenRouter(systemPrompt, userMessage) {
     process.stdout.write(`[model] ${model} ... `);
 
     try {
+      const maxTokens = getMaxTokens();
       const body = JSON.stringify({
         model,
         messages: [
           buildCachedSystemMessage(systemPrompt),
           { role: 'user', content: userMessage },
         ],
-        max_tokens: MAX_TOKENS,
+        max_tokens: maxTokens,
       });
 
       const controller = new AbortController();
@@ -508,9 +563,9 @@ async function callOpenRouter(systemPrompt, userMessage) {
         if (!resp.ok) {
           const t = await resp.text();
           if (isDailyQuotaExhausted(resp.status, t)) {
-            throw new QuotaExhaustedError(`OpenRouter daily free-tier quota exhausted (${t.slice(0, 120)})`);
+            throw new QuotaExhaustedError(`OpenRouter daily free-tier quota exhausted (${redactKey(t).slice(0, 120)})`);
           }
-          throw new Error(`HTTP ${resp.status}: ${t.slice(0, 120)}`);
+          throw new Error(`HTTP ${resp.status}: ${redactKey(t).slice(0, 120)}`);
         }
         data = await resp.json();
       } catch (e) {
@@ -519,8 +574,9 @@ async function callOpenRouter(systemPrompt, userMessage) {
       } finally {
         clearTimeout(timerId);
       }
-      if (data.error) throw new Error(data.error.message);
+      if (data.error) throw new Error(redactKey(data.error.message));
 
+      assertReplyFinished(data, maxTokens);
       const content = data.choices?.[0]?.message?.content ?? '';
       if (!content) throw new Error('Empty response');
 
@@ -577,9 +633,11 @@ async function callOpenRouter(systemPrompt, userMessage) {
 // against the real rotation and blacklist logic without a network or a CLI run.
 export {
   callOpenRouter,
+  loadContext,
   rateLimitCounts,
   blacklistedModels,
   getModelTimeoutMs,
+  getMaxTokens,
   cmdEvaluate,
   cmdPipeline,
 };
@@ -587,13 +645,32 @@ export {
 // ---------------------------------------------------------------------------
 // Context loading
 // ---------------------------------------------------------------------------
+function readRequiredSystemFile(relPath) {
+  const text = readSystemFile(relPath);
+  if (text === null) throw new Error(`${relPath} is missing from the career-ops checkout`);
+  return text;
+}
+
 function loadContext() {
+  const profile = readProfile() ?? '';
+  // language.modes_dir picks the market layers read on top of the English canon.
+  const modeFiles = resolveEvalModeFiles(CODE_ROOT, parseModesDir(profile));
+  for (const warning of modeFiles.warnings) console.warn(`⚠️  ${warning}`);
+  // Strip each file before layering: a tool section at the end of the canon
+  // would otherwise run on through the market layer appended after it, and a
+  // heading an English market file repeats would survive the one strip.
+  const { sharedContent, evaluationContent } = assembleEvalModeText(
+    modeFiles,
+    (rel) => stripToolInstructions(readRequiredSystemFile(rel)),
+  );
+  console.log(`🧭 Mode files: ${describeEvalModeFiles(modeFiles)}`);
   // Opt-in (privacy.redact_contact_info in config/profile.yml): keep name and
   // contact details out of the prompt sent to the model.
   return anonymizeContext({
     cv:          readFile('cv.md')               ?? 'CV not found.',
-    profile:     readProfile()                   ?? '',
-    shared:      readSystemFile('modes/_shared.md') ?? '',
+    profile,
+    shared:      sharedContent,
+    evaluation:  evaluationContent,
     profileMode: readFile('modes/_profile.md')   ?? '',
   });
 }
@@ -691,29 +768,46 @@ export function buildSystemPrompt(modeContent, ctx, { evaluate = false } = {}) {
 // ---------------------------------------------------------------------------
 // Job page content fetcher (Playwright-first, plain fetch fallback)
 // ---------------------------------------------------------------------------
-// Reject unsafe fetch targets (SSRF defense-in-depth): http(s) only, never
-// loopback / link-local / private / cloud-metadata hosts. URLs come from the
-// user's own portals.yml / pipeline.md, but we still fail closed.
-function assertSafeRemoteUrl(url) {
-  let u;
-  try { u = new URL(url); } catch { throw new Error(`Invalid URL: ${url}`); }
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') {
-    throw new Error(`Refusing non-HTTP(S) URL: ${url}`);
+// Reject unsafe fetch targets (SSRF): http(s) only, and never a host that is,
+// or resolves to, a loopback / private / link-local / cloud-metadata address.
+// The URLs come from pipeline.md, which the scan fills from job-board APIs
+// (Greenhouse's absolute_url, for one), so they are third-party data.
+//
+// This used to keep its own literal-only list: `[::1]` passed (URL.hostname
+// keeps the brackets, so the '::1' comparison never matched), and so did
+// 0.0.0.0, IPv4-mapped IPv6, fd00::/8, 100.64.0.0/10 and any name that resolved
+// privately. It now asks the same two-layer check the liveness scanners use,
+// which judges every address with providers/_ip-guard.mjs isBlockedAddress.
+// A host that does not resolve is let through here and fails when fetched.
+//
+// This check runs on the URL before a browser starts and on every hop of the
+// plain-fetch fallback. The browser's own requests, redirect hops included, go
+// through the egress filter that lib/hardened-chromium.mjs puts on the launch.
+export async function assertSafeRemoteUrl(url) {
+  const verdict = rejectPrivateOrInvalid(url);
+  if (verdict) {
+    throw new Error(verdict.code === 'blocked_host'
+      ? `Refusing private/loopback host: ${url}`
+      : `Refusing ${verdict.reason}: ${url}`);
   }
-  const host = u.hostname.toLowerCase();
-  const blocked = host === 'localhost' || host === '::1' || host.endsWith('.local') ||
-    /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) ||
-    /^169\.254\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host);
-  if (blocked) throw new Error(`Refusing private/loopback host: ${host}`);
-  return u;
+  try {
+    await validateUrlSecurity(url);
+  } catch (err) {
+    if (err?.livenessCode === 'dns_no_addresses') return;
+    throw new Error(`Refusing private/loopback host: ${err?.message ?? url}`);
+  }
 }
+
+// Redirect hops the plain-fetch fallback follows, each checked before it is
+// requested.
+const MAX_JOB_PAGE_REDIRECTS = 5;
 
 // Verdicts from the liveness check that mean the page is not an open posting
 // that can be read: besides any `expired` one (404, a closed or listing page),
 // a page too short to read (isUnreadableVerdict: nav/footer only, or not
 // rendered yet, which classifyLiveness reports as `uncertain`), a bot wall or
 // a redirect away from the posting.
-const UNREADABLE_PAGE_CODES = new Set(['bot_challenge', 'redirected_off_posting']);
+const UNREADABLE_PAGE_CODES = new Set(['bot_challenge', 'redirected_off_posting', 'sign_in_required']);
 
 // Why a fetched page holds no job description to evaluate, or null when it
 // does. The runner used to send any page to the model, so a 404, a bot wall or
@@ -799,14 +893,14 @@ export async function waitForJobText(page, { status = 0, url = '' } = {}) {
 
 // `fetchApi` is a test seam for the ATS API fetch; the default is the real one.
 export async function fetchJobPage(url, { fetchApi = fetchJdViaKnownApi } = {}) {
-  assertSafeRemoteUrl(url);
+  await assertSafeRemoteUrl(url);
   const viaApi = await fetchApi(url, JD_TEXT_CAP);
   if (viaApi?.text) {
     const { title, text } = viaApi;
     // The title leads the content, as fetch-jd.mjs prints it: the normalizers
     // keep it apart from the text and a description need not repeat it.
     const unreadable = unreadableJobPage({ status: 200, requestedUrl: url, finalUrl: url, text });
-    if (!unreadable) return (title ? `${title}\n\n${text}` : text).slice(0, JD_TEXT_CAP);
+    if (!unreadable) return cutText(title ? `${title}\n\n${text}` : text, JD_TEXT_CAP);
     // The ATS says the posting is closed (Workday canApply, SmartRecruiters
     // active): a browser read would only lose that. Any other unreadable
     // reason (too short ...) still falls through to the page.
@@ -819,7 +913,7 @@ export async function fetchJobPage(url, { fetchApi = fetchJdViaKnownApi } = {}) 
   let chromium;
   if (!process.env.CAREER_OPS_NO_PLAYWRIGHT) {
     try {
-      ({ chromium } = await import('playwright'));
+      ({ chromium } = await import('./lib/hardened-chromium.mjs'));
     } catch {
       console.warn('[fetch] Playwright unavailable — falling back to plain fetch.');
     }
@@ -841,7 +935,7 @@ export async function fetchJobPage(url, { fetchApi = fetchJdViaKnownApi } = {}) 
         return (document.body?.innerText || document.body?.textContent || '').replace(/\s+/g, ' ').trim();
       }, NON_CONTENT_SELECTOR);
       unreadable = unreadableJobPage({ status: response?.status() ?? 0, requestedUrl: url, finalUrl: page.url(), text });
-      if (!unreadable) return text.slice(0, JD_TEXT_CAP);
+      if (!unreadable) return cutText(text, JD_TEXT_CAP);
     } catch (e) {
       console.warn(`[fetch] Playwright error: ${e.message} — falling back to plain fetch.`);
     } finally {
@@ -851,17 +945,31 @@ export async function fetchJobPage(url, { fetchApi = fetchJdViaKnownApi } = {}) 
     if (unreadable) throw new Error(`No job description to evaluate at ${url} (${unreadable})`);
   }
 
-  // Plain HTTP fallback
+  // Plain HTTP fallback, through providers/_http.mjs: its lookup-time guard
+  // checks the address it actually dials. Redirects are followed by hand so
+  // each hop is checked before it is requested; fetch() used to follow a 302
+  // to a private address on its own.
   try {
-    const r = await fetch(url, {
-      headers: { 'User-Agent': DEFAULT_USER_AGENT }
-    });
+    let finalUrl = url;
+    let r;
+    for (let hop = 0; ; hop++) {
+      r = await fetchResponse(finalUrl, {
+        headers: { 'User-Agent': DEFAULT_USER_AGENT },
+        redirect: 'manual',
+        timeoutMs: 30_000,
+      });
+      const location = r.status >= 300 && r.status < 400 ? r.headers.get('location') : null;
+      if (!location) break;
+      if (hop >= MAX_JOB_PAGE_REDIRECTS) throw new Error(`more than ${MAX_JOB_PAGE_REDIRECTS} redirects`);
+      finalUrl = new URL(location, finalUrl).href;
+      await assertSafeRemoteUrl(finalUrl);
+    }
     if (!r.ok) throw new Error(`HTTP ${r.status} ${r.statusText}`);
     const html = await r.text();
-    const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-    const unreadable = unreadableJobPage({ status: r.status, requestedUrl: url, finalUrl: r.url, text });
+    const text = html.replace(/<([^>]*)(>?)/g, (tag, body, close) => (close && body ? ' ' : tag)).replace(/\s+/g, ' ').trim();
+    const unreadable = unreadableJobPage({ status: r.status, requestedUrl: url, finalUrl, text });
     if (unreadable) throw new Error(`no job description (${unreadable})`);
-    return text.slice(0, JD_TEXT_CAP);
+    return cutText(text, JD_TEXT_CAP);
   } catch (e) {
     throw new Error(`Could not fetch job page: ${e.message}`);
   }
@@ -1022,8 +1130,10 @@ async function cmdScan() {
   for (const c of companies) {
     process.stdout.write(`  ${c.name.padEnd(25)} → `);
     try {
-      assertSafeRemoteUrl(c.api);
-      const r = await fetch(c.api);
+      await assertSafeRemoteUrl(c.api);
+      // redirect: 'error', as for every provider call: a board API has no reason
+      // to redirect, and a followed 3xx is a hop nothing checked.
+      const r = await fetch(c.api, { redirect: 'error' });
       if (!r.ok) { console.log(`HTTP ${r.status}`); continue; }
       const data = await r.json();
       const jobs = data.jobs ?? [];
@@ -1051,7 +1161,7 @@ async function cmdScan() {
 async function cmdEvaluate(input, ctx) {
   tracker.recordZeroToken('scan');
   tracker.recordZeroToken('pdf payload');
-  const modeContent = readSystemFile('modes/oferta.md') ?? readSystemFile('modes/auto-pipeline.md') ?? '';
+  const modeContent = ctx.evaluation;
 
   let jdText = input;
   // The posting text alone, for the report's verbatim archive: jdText gains a
@@ -1078,7 +1188,6 @@ async function cmdEvaluate(input, ctx) {
     console.log('Fetching job page...');
     try {
       const content = await fetchJobPage(input);
-      jdText = `URL: ${input}\n\n${content}`;
       archiveText = content;
     } catch (e) {
       console.error(e.message);
@@ -1086,17 +1195,26 @@ async function cmdEvaluate(input, ctx) {
     }
   }
 
+  // Posting integrity gate (#46): the model reads the guard's cleaned text, never
+  // the raw posting, and gets the guard's findings as Block G input. The archive
+  // keeps the cleaned text too, so a later reader of the report meets no payload.
+  const posting = guardPosting(archiveText);
+  archiveText = posting.clean;
+  jdText = input?.startsWith('http') ? `URL: ${input}\n\n${posting.clean}` : posting.clean;
+
   console.log('\nEvaluating...');
   const systemPrompt = buildSystemPrompt(modeContent, ctx, { evaluate: true });
 
   let resultObj;
   try {
-    resultObj = await callOpenRouter(systemPrompt, `Evaluate this job listing:\n\n${jdText}`);
+    resultObj = await callOpenRouter(systemPrompt, `${posting.blockG}
+
+Evaluate this job listing:${untrustedInput(jdText)}`);
   } catch (e) {
     if (e.name === 'QuotaExhaustedError' || e instanceof QuotaExhaustedError) {
       throw e;
     }
-    console.error(`OpenRouter error: ${e.message}`);
+    console.error(`OpenRouter error: ${redactKey(e.message)}`);
     return null;
   }
   tracker.record('evaluation', resultObj.usage);
@@ -1140,7 +1258,7 @@ async function cmdEvaluate(input, ctx) {
     // Extract Legitimacy from LLM output or fall back to placeholder
     const legitMatch = result.match(/\*\*Legitimacy:\*\*\s*([^\n]+)/);
     const legitLine = legitMatch ? `**Legitimacy:** ${legitMatch[1].trim()}` : '**Legitimacy:** unconfirmed';
-    writeFile(relPath, `**URL:** ${input || '(pasted)'}\n${legitLine}\n\n${withJdArchiveSection(result, archiveText)}`);
+    writeFile(relPath, `**URL:** ${input || '(pasted)'}\n${legitLine}\n\n${withJdArchiveSection(withIntegrityLine(result, posting.findings), archiveText)}`);
 
     // Capture the DENOMINATOR when the model writes one. The old pattern took
     // only the numeric prefix, so `Score: 8/10` yielded `8` and the cell became
@@ -1267,8 +1385,8 @@ async function cmdApply(ref, ctx) {
   // Score-gate: warn and confirm before applying to low-fit roles (AGENTS.md Ethical Use)
   const scoreMatch = reportContent.match(/^\s*\*?\*?\s*(?:score|puntuaci[oó]n)\s*:\s*\*?\*?\s*(\d+(?:\.\d+)?)\s*\/\s*5/im);
   const scoreValue = scoreMatch ? parseFloat(scoreMatch[1]) : NaN;
-  if (isFinite(scoreValue) && scoreValue < 4.0) {
-    console.log(`\n⚠️  This report scored ${scoreValue.toFixed(1)}/5 — below the 4.0/5 threshold.`);
+  if (isFinite(scoreValue) && scoreValue < APPLY_MIN) {
+    console.log(`\n⚠️  This report scored ${scoreValue.toFixed(1)}/5 — below the ${APPLY_MIN.toFixed(1)}/5 threshold.`);
     console.log('Strongly discourage low-fit applications. Your time and the recruiter\'s time are both valuable.');
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     const answer = await new Promise(resolve => {
@@ -1291,7 +1409,7 @@ async function cmdApply(ref, ctx) {
       `Generate application form answers based on this evaluation report:\n\n${reportContent}`
     );
   } catch (e) {
-    console.error(`OpenRouter error: ${e.message}`);
+    console.error(`OpenRouter error: ${redactKey(e.message)}`);
     return false;
   }
   tracker.record('apply', resultObj.usage);

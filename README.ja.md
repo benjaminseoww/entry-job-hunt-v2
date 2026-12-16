@@ -16,6 +16,7 @@
   <a href="README.ru.md">Русский</a> |
   <a href="README.pl.md">Polski</a> |
   <a href="README.da.md">Dansk</a> |
+  <a href="README.nb.md">Norsk (bokmål)</a> |
   <a href="README.ta.md">தமிழ்</a> |
   <a href="README.ar.md">العربية</a> |
   <a href="README.hi.md">हिन्दी</a> |
@@ -26,7 +27,7 @@
 
 <!-- The non-breaking spaces (&nbsp;) and word joiners (&#8288;) below decide where each line wraps on a phone. Keep them when editing. -->
 
-<p align="center"><a href="https://github.com/santifer"><img src="docs/avatar-santifer.png" width="48" height="48" align="middle" alt="Santiago Fernández de Valderrama Aparicio"></a>&nbsp;&nbsp;作成者: <a href="https://github.com/santifer"><strong>@santifer</strong></a>、&nbsp;&nbsp;<a href="https://github.com/career-ops-hq/career-ops/blob/main/README.ja.md#builders"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/builders-stack-dark.svg"><img src="docs/builders-stack-light.svg" alt="" height="32" align="middle"></picture></a>&nbsp;&nbsp;<a href="https://github.com/career-ops-hq/career-ops/blob/main/README.ja.md#builders">700+ のコントリビューター</a>と共に</p>
+<p align="center"><a href="https://github.com/santifer"><img src="docs/avatar-santifer.png" width="48" height="48" align="middle" alt="Santiago Fernández de Valderrama Aparicio"></a>&nbsp;&nbsp;作成者: <a href="https://github.com/santifer"><strong>@santifer</strong></a>、&nbsp;&nbsp;<a href="https://github.com/career-ops-hq/career-ops/blob/main/README.ja.md#builders"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/builders-stack-dark.svg"><img src="docs/builders-stack-light.svg" alt="" height="32" align="middle"></picture></a>&nbsp;&nbsp;<a href="https://github.com/career-ops-hq/career-ops/blob/main/README.ja.md#builders">900+ のコントリビューター</a>と共に</p>
 
 <p align="center">
 <strong>何か月も履歴書を送り続けて、返&#8288;事&#8288;は&#8288;沈&#8288;黙。</strong><br>
@@ -153,7 +154,7 @@ career-ops は求職者にとって永久に無料。以下の企業がこのプ
 - **あなた向きではない？** あなたの本当の履歴書に照らして求人を採点し、合わなければ見送れと言う。無視することもできる。
 - **応募する価値がある？** 履歴書、カバーレター、回答の下書きを作る。読むのはあなた。送るのもあなた。
 - **誰に話せばいい？** その人を見つけ、メッセージの下書きを作る。送ることは決してない。
-- **データはどこへ行く？** すべての応募はあなたのマシンに残る。私たちのところには何もアップロードされない。
+- **データはどこへ行く？** すべての応募はあなたのマシンに残る。
 - **何を学ぶべき？** 不採用が続いた後に、足りないものを名指しする。
 
 最初の数回は粗い。まだあなたを知らないから。話しかけてほしい：あなたの履歴書、望むこと、断ること。リクルーターの最初の一週間だと思ってほしい。
@@ -164,7 +165,6 @@ career-ops は求職者にとって永久に無料。以下の企業がこのプ
 
 - **応募を自動で送信すること。** すべての項目の回答の下書きは作る。確認して送信ボタンを押すのはあなた。スクリプトは決して POST しない（`prepare-application.mjs`）。
 - **メールを送る。** 下書きのみ。このコードベースにメール送信の仕組みはどこにもありません。
-- **外部に送信する。** テレメトリなし、こちらのバックエンドなし。あなたの履歴書は、あなたのマシンから自分で選んだ AI プロバイダーへ行くだけで、他のどこにも行きません。唯一の公開台帳はこのリポジトリ、`HIRED.md` とその issue です。
 - **4.0/5 未満の求人に応募させる。** 応募しないよう伝えます。無視することはできますが、その旨を伝えます。
 
 履歴書を言い換えることはあっても、でっち上げることは決してあってはならない。あなたの履歴書にも `article-digest.md` にもない数字や事実を含む PDF はコードのチェックで止まりますが、言い換えの一つひとつまではまだ判断できません。送る前にすべての履歴書を読んでください。詳細は [FAQ](#faq) に。
@@ -278,7 +278,7 @@ npm i -g @santifer/career-ops
 
 ## 使い方
 
-求人の URL または説明文を AI CLI に貼り付けます。career-ops は、リンク付きの求人がまだ掲載中かを確認し（貼り付けたテキストには確認できるリンクがありません）、あなたの CV に照らしてスコアを付け、レポートを書き、CV を調整して（既定では PDF）、トラッカーに 1 行追加します。ほとんどの日はこれで足ります。それ以外はすべて、名前を指定して呼び出すモードです。求人を読み取れない場合、パイプラインは止まってテキストの貼り付けを求めます。
+求人の URL または説明文を AI CLI に貼り付けます。career-ops は、リンク付きの求人がまだ掲載中かを確認し（貼り付けたテキストには確認できるリンクがありません）、あなたの CV に照らしてスコアを付け、レポートを書き、CV を調整して（既定では PDF）、トラッカーに 1 行追加します。ほとんどの日はこれで足ります。それ以外はすべて、名前を指定して呼び出すモードです。求人を読み取れない場合、パイプラインは止まってテキストの貼り付けかスクリーンショットの共有を求めます。
 
 ### モードの呼び出し方
 
@@ -579,7 +579,7 @@ Wikidata：[Santiago Fernández de Valderrama Aparicio](https://www.wikidata.org
 
 **career-ops はローカルで動くオープンソースのツールであり、ホスティングサービスではありません。** このソフトウェアを使用することで、次の点に同意したものとみなされます：
 
-1. **データはあなたが管理します。** CV、連絡先、個人データはあなたのマシンに留まり、あなたが選んだ AI プロバイダー（Anthropic、OpenAI など）に直接送られます。私たちはあなたのデータを収集・保存・閲覧しません。
+1. **データはあなたが管理します。** CV、連絡先、個人データはあなたのマシンに留まり、あなたが選んだ AI プロバイダー（Anthropic、OpenAI など）に直接送られます。
 2. **AI はあなたが管理します。** デフォルトのプロンプトは AI に応募を自動送信しないよう指示していますが、AI モデルは予測不能な振る舞いをすることがあります。プロンプトを変更したり別のモデルを使ったりする場合は自己責任です。**送信前に、AI が生成した内容の正確さを必ず確認してください。**
 3. **第三者の利用規約はあなたが遵守します。** 利用する求人ポータル（Greenhouse、Lever、Workday、LinkedIn など）の利用規約に従ってこのツールを使う必要があります。雇用主にスパムを送ったり、ATS に過剰な負荷をかけたりする目的で使わないでください。
 4. **保証はありません。** 評価は推奨であって真実ではありません。AI モデルはスキルや経験を捏造することがあります。作者は、採用結果、不採用、アカウント制限、その他いかなる結果についても責任を負いません。
@@ -603,6 +603,8 @@ career-ops で採用された？ [あなたのストーリーを共有してく�
 コードは [MIT](LICENSE) ライセンスです。「career-ops」の名称と
 ブランドは[商標ポリシー](TRADEMARK.md)に従います。コミュニティでの利用には
 寛容で、商用製品の命名と推奨には制限があります。
+
+コードは MIT ライセンス、[`employers/`](employers/) のデータは [CC BY 4.0](employers/LICENSE) です。
 
 ## スター履歴
 
