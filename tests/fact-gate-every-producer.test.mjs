@@ -30,7 +30,11 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
 // A step that builds or writes a CV. `--preview` and `--test` produce nothing
 // to send.
+<<<<<<< HEAD
 const PRODUCER_RE = /node (?:build-cv-html|build-cv-latex|patch-latex-content|generate-docx)\.mjs (?!--preview|--test)|Write to `output\/cv-/;
+=======
+const PRODUCER_RE = /node (?:build-cv-html|build-cv-latex|patch-latex-content)\.mjs (?!--preview|--test)|Write to `output\/(?:cv-|\{cv-stem\})/;
+>>>>>>> career-ops-v2.0.0
 // The gate itself, or a renderer that runs it before writing its output.
 const GATE_RE = /node (?:verify-cv-facts|generate-pdf|generate-latex|generate-docx)\.mjs/;
 // Renderers that run the gate in code. Asserted below, so this list cannot

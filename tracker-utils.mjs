@@ -8,7 +8,7 @@
  * copies — and every writer excludes every other writer through the same lock.
  */
 
-import { readFileSync, writeFileSync, renameSync, rmSync, statSync, lstatSync, existsSync, realpathSync, readlinkSync, accessSync, constants as fsConstants, chmodSync, appendFileSync, openSync, fstatSync, readSync, closeSync } from 'fs';
+import { readFileSync, writeFileSync, rmSync, statSync, lstatSync, existsSync, realpathSync, readlinkSync, accessSync, constants as fsConstants, chmodSync, appendFileSync, openSync, fstatSync, readSync, closeSync, copyFileSync, truncateSync } from 'fs';
 import { join, dirname, basename, resolve, relative, isAbsolute, sep } from 'path';
 import { createHash, randomUUID } from 'crypto';
 import { tmpdir } from 'os';
@@ -16,6 +16,10 @@ import { loadYaml } from './lib/yaml-document.mjs';
 // The lock protocol is lib/dir-lock.mjs, shared with every other core lock.
 // This module only picks the tracker's lock directory, timing and error.
 import { acquireDirLock } from './lib/dir-lock.mjs';
+// The Windows rename retry (#3006) lives in a dependency-free module so
+// plugins/_lock.mjs can use it without loading js-yaml through this file.
+import { renameSyncWithRetry } from './lib/rename-retry.mjs';
+export { RENAME_RETRY_DELAYS_MS, isRenameContention, renameSyncWithRetry } from './lib/rename-retry.mjs';
 import { normalizeTextKey, firstLinkTarget, unwrapReportUrlToken } from './tracker-parse.mjs';
 
 /**
@@ -50,24 +54,65 @@ export function rebuildRow(parts) {
 }
 
 /**
- * The path a Report cell links to, resolved under `reportsRoot` — or null when
- * there is no link or the link escapes that root.
+ * The path a Report cell's link names under `reportsRoot` — or null when there
+ * is no link or the spelling walks out of the root.
  *
  * Containment, not cosmetics. The tracker is user-editable, so a Report cell is
  * untrusted input: stripping leading `../` alone still lets an embedded
- * `reports/../../..` walk out of the tree. The path is resolved and asserted to
- * stay under `reportsRoot`. No existence check — merge-tracker's same-file
- * identity tier compares two cells this way without reading either file.
+ * `reports/../../..` walk out of the tree, hence the resolved-prefix assertion.
+ *
+ * The lexical half of containedReportTarget(), split out for the callers that
+ * only compare two cells: merge-tracker's same-file identity tier resolves
+ * every row for every addition, so a filesystem round trip there is a cost the
+ * tier deliberately went without. One normalization for both, so the two cannot
+ * drift.
+ *
+ * @param {string} reportField - Raw Report cell.
+ * @param {string} reportsRoot - Workspace root the link is relative to.
+ * @returns {string|null}
+ */
+export function reportLinkPath(reportField, reportsRoot) {
+  const linkTarget = firstLinkTarget(reportField);
+  if (linkTarget == null) return null;
+  const reportPath = resolve(reportsRoot, linkTarget.trim().replace(/^(\.\.\/)+/, ''));
+  return reportPath.startsWith(reportsRoot + sep) ? reportPath : null;
+}
+
+/**
+ * containedReportTarget() — the path a Report cell links to, or null when there
+ * is no link, the spelling escapes the root, or the link resolves out of it
+ * through a directory link.
+ *
+ * reportLinkPath() settles the spelling; this adds the canonical half, because
+ * `reports/` can hold a directory link (a symlink, or a Windows junction) that
+ * stays inside the root as a string and points outside it once resolved. It is
+ * the guard for callers that resolve a link to read or write the file; a caller
+ * that only compares two cells wants reportLinkPath(), which touches nothing.
+ *
+ * No existence check on the target: a dead link stays a returned path, so
+ * merge-tracker can compare a cell pointing at a not-yet-written report.
  *
  * @param {string} reportField - Raw Report cell.
  * @param {string} reportsRoot - Workspace root the link is relative to.
  * @returns {string|null}
  */
 export function containedReportTarget(reportField, reportsRoot) {
-  const linkTarget = firstLinkTarget(reportField);
-  if (linkTarget == null) return null;
-  const reportPath = resolve(reportsRoot, linkTarget.trim().replace(/^(\.\.\/)+/, ''));
-  return reportPath.startsWith(reportsRoot + sep) ? reportPath : null;
+  const reportPath = reportLinkPath(reportField, reportsRoot);
+  if (reportPath == null) return null;
+  // The boundary is the link's own top-level folder under the root, resolved —
+  // not the root itself. main accepts a `data/` (and so a `reports/`) folder
+  // that is a link to another disk, and resolving both sides keeps that
+  // working: the link lands where the folder does. A link nested below it that
+  // lands outside the folder it names is still refused.
+  const [topLevel, ...rest] = relative(reportsRoot, reportPath).split(sep);
+  const boundary = rest.length > 0 ? join(reportsRoot, topLevel) : reportsRoot;
+  // Nothing to follow when the boundary is absent, and the lexical answer is
+  // then the right one: this helper has no existence check by design, so a
+  // workspace whose `reports/` is missing still returns its dead links for
+  // merge-tracker to compare. Canonicalizing against a boundary that is not
+  // there would fail and turn every such target into null.
+  if (!existsSync(boundary)) return reportPath;
+  return pathIsInsideCanonical(reportPath, boundary) ? reportPath : null;
 }
 
 /**
@@ -194,7 +239,46 @@ export function findDeadReportLink(reportCell, trackerDir, dataRoot, options = {
  * @returns {string} Case-folded, punctuation-free, script-preserving key.
  */
 export function normalizeCompany(name) {
-  return normalizeTextKey(name);
+  return normalizeTextKey(foldCompanyText(name));
+}
+
+const NATIONAL_ASSOCIATION_RE = /(?<=\b(?:bank|trust))[,\s]+(?:n\.\s?a\.?|na)[,\s]*$/i;
+
+/**
+ * Drops a trailing "N.A." or "NA" after "bank" or "trust". Any other name keeps
+ * it, so "Groupe NA" and "Groupe" stay two employers.
+ *
+ * @param {string} name
+ * @returns {string}
+ */
+export function stripNationalAssociation(name) {
+  return String(name ?? '').replace(NATIONAL_ASSOCIATION_RE, '');
+}
+
+/** NFKC plus Latin-1 accent folding, trimmed; the first step of foldCompanyText(). */
+export function foldLatin1Accents(name) {
+  return String(name ?? '')
+    .normalize('NFKC')
+    .replace(/[\u00C0-\u00FF]/g, (ch) => {
+      const base = ch.normalize('NFD');
+      return base.length > 1 ? base[0] : ch;
+    })
+    .trim();
+}
+
+/**
+ * The three spellings of one employer that case and punctuation folding miss:
+ * a leading "The", a Latin-1 accent ("Café"), and a trailing "N.A." after bank
+ * or trust ("Acme Bank, N.A."). Accents fold only inside the Latin-1 Supplement block, so ż, ė,
+ * ġ, š and the other letters normalizeTextKey() keeps apart stay apart.
+ *
+ * @param {string} name
+ * @returns {string}
+ */
+export function foldCompanyText(name) {
+  return foldLatin1Accents(name)
+    .replace(NATIONAL_ASSOCIATION_RE, '')
+    .replace(/^the(?:\s+|[^\p{L}\p{N}\p{Ps}]+)(?=\S)/iu, '');
 }
 
 // True legal-entity suffixes, stripped repeatedly (chained) since a name can
@@ -228,6 +312,20 @@ export const LEGAL_SUFFIXES = [
   'jsc', 'pjsc', 'zao', 'ooo', 'doo', 'kft', 'rt', 'zrt',
   // Commonwealth / Asia
   'pty', 'pte', 'pvt', 'sdn', 'bhd',
+];
+
+// CJK legal forms are glued to the name with no separating space
+// ("株式会社ABC", "ABC株式会社"), so they cannot live in LEGAL_SUFFIXES —
+// that list strips space-delimited tokens. Stripped at either end, chained,
+// because a name can carry both ("株式会社ABC株式会社"). The single-kanji
+// abbreviations need no entry: NFKC folds （株）to "(株)", which the
+// parenthetical strip in normalizeCompanyName() already removes.
+export const CJK_LEGAL_FORMS = [
+  '\u682A\u5F0F\u4F1A\u793E',   // 株式会社 (kabushiki-gaisha)
+  '\u5408\u540C\u4F1A\u793E',   // 合同会社 (godo-gaisha)
+  '\u6709\u9650\u4F1A\u793E',   // 有限会社 (yugen-gaisha)
+  '\u5408\u8CC7\u4F1A\u793E',   // 合資会社 (goshi-gaisha)
+  '\u5408\u540D\u4F1A\u793E',   // 合名会社 (gomei-gaisha)
 ];
 
 // Generic business-descriptor words that vary between how a recruiter signs
@@ -297,8 +395,8 @@ export const MIN_STEM_CHARS = 3;
  *   different corporate form.
  */
 export function companiesMatchIgnoringCorporateForm(a, b, formWords = CORPORATE_FORM_WORDS) {
-  const ta = normalizeTextKey(a, ' ').split(' ').filter(Boolean);
-  const tb = normalizeTextKey(b, ' ').split(' ').filter(Boolean);
+  const ta = normalizeTextKey(foldCompanyText(a), ' ').split(' ').filter(Boolean);
+  const tb = normalizeTextKey(foldCompanyText(b), ' ').split(' ').filter(Boolean);
   return corporateFormTokensMatch(ta, tb, formWords);
 }
 
@@ -312,6 +410,14 @@ export function companiesMatchIgnoringCorporateForm(a, b, formWords = CORPORATE_
  * substantive token. An empty stem is the blind-employer `?` marker and every
  * other punctuation-only cell, which must never match a named employer.
  *
+ * A dotted initialism in the tail ("L.L.C.", "S.A.", "G.m.b.H.") tokenizes to
+ * one letter per token, since normalizeTextKey() turns each dot into a
+ * separator. collapseInitialisms() joins each run of single-letter tokens back
+ * into one word, and the tail check applies to that word, so "Acme L.L.C."
+ * matches "Acme" the way "Acme LLC" does. A run that does not spell a form
+ * word ("Acme X Y" → "xy") still fails. Only the tail is collapsed: the stem
+ * must still be a token-for-token prefix of the longer name.
+ *
  * @param {string[]} ta - Tokens of one company cell.
  * @param {string[]} tb - Tokens of the other company cell.
  * @param {Set<string>} [formWords] - Same override as companiesMatchIgnoringCorporateForm.
@@ -322,7 +428,26 @@ export function corporateFormTokensMatch(ta, tb, formWords = CORPORATE_FORM_WORD
   if (stem.length === 0 || stem.length === full.length) return false;
   if (stem.join('').length < MIN_STEM_CHARS) return false;
   if (stem.some((token, i) => token !== full[i])) return false;
-  return full.slice(stem.length).every(token => formWords.has(token));
+  return collapseInitialisms(full.slice(stem.length)).every(token => formWords.has(token));
+}
+
+// Joins each run of single-character tokens into one token: ['l', 'l', 'c'] →
+// ['llc'], ['g', 'm', 'b', 'h', 'holdings'] → ['gmbh', 'holdings']. Longer
+// tokens pass through unchanged.
+function collapseInitialisms(tokens) {
+  const out = [];
+  let run = '';
+  for (const token of tokens) {
+    if ([...token].length === 1) {
+      run += token;
+      continue;
+    }
+    if (run) out.push(run);
+    run = '';
+    out.push(token);
+  }
+  if (run) out.push(run);
+  return out;
 }
 
 /**
@@ -390,6 +515,7 @@ export function cell(v) {
  * @returns {string} Absolute canonical tracker path.
  */
 export { resolveTrackerPath } from './path-resolver.mjs';
+
 
 /**
  * Resolve the workspace root that owns a tracker, i.e. where `reports/` and
@@ -697,74 +823,6 @@ export async function openTrackerTransaction(appsFile, options = {}) {
 }
 
 /**
- * Codes Windows raises when a rename-over-existing-file loses a race for the
- * destination handle. Same portability gap this module already documents for
- * mkdir/rm (#2777): POSIX `rename(2)` atomically replaces the destination and
- * cannot fail this way, so these never fire on Linux/macOS.
- */
-const RENAME_CONTENTION_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
-
-/** Backoff schedule for a contended rename. Worst case ~193ms, then rethrow. */
-export const RENAME_RETRY_DELAYS_MS = [1, 2, 5, 10, 25, 50, 100];
-
-/**
- * Is this error Windows saying "the destination is busy right now"?
- *
- * Exported for the same reason `lib/dir-lock.mjs` exports `isMkdirContention`
- * and `isRmContention`: one definition, testable, and no second copy to drift.
- *
- * @param {unknown} err - Error thrown by a rename attempt.
- * @returns {boolean} True when the rename should be retried.
- */
-export function isRenameContention(err) {
-  return RENAME_CONTENTION_CODES.has(err?.code);
-}
-
-/**
- * Block the current thread for `ms` without an event-loop turn.
- *
- * `writeFileAtomic` is synchronous by contract (every tracker writer calls it
- * inside a held lock), so the backoff cannot be a promise.
- *
- * @param {number} ms - Milliseconds to sleep.
- * @returns {void}
- */
-function sleepSync(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
-/**
- * `renameSync` that survives Windows contention for the destination handle.
- *
- * Windows refuses a rename whose destination is open by anyone else at that
- * instant, and answers EPERM/EACCES/EBUSY. The holder is usually not another
- * writer of ours (they are serialized by the tracker lock) but a transient
- * reader: an antivirus scanner, the Search indexer, or a concurrent
- * `readFileSync` from a reporting script. The handle is released in
- * milliseconds, so a short backoff converts a lost write into a completed one.
- *
- * This mirrors `isMkdirContention` / `isRmContention` in lib/dir-lock.mjs.
- * Same reasoning as #2777: treating portable-looking contention as fatal is how
- * a write gets LOST, and the tracker is the canonical store.
- *
- * @param {string} tmpPath - Source path (the fully written temporary file).
- * @param {string} path - Destination path to replace.
- * @param {(from: string, to: string) => void} [rename] - Injectable rename, for tests.
- * @returns {void}
- */
-export function renameSyncWithRetry(tmpPath, path, rename = renameSync) {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      rename(tmpPath, path);
-      return;
-    } catch (err) {
-      if (!isRenameContention(err) || attempt >= RENAME_RETRY_DELAYS_MS.length) throw err;
-      sleepSync(RENAME_RETRY_DELAYS_MS[attempt]);
-    }
-  }
-}
-
-/**
  * Replace a tracker file atomically using a same-directory temporary file.
  *
  * Writing into the same directory keeps the final rename atomic on normal
@@ -798,6 +856,29 @@ export function writeFileAtomic(path, content, { mode } = {}) {
       chmodSync(tmpPath, mode);
     }
     renameSyncWithRetry(tmpPath, path);
+  } catch (err) {
+    rmSync(tmpPath, { force: true });
+    throw err;
+  }
+}
+
+/**
+ * Copy `filePath` onto `filePath.bak` without exposing a partial backup.
+ *
+ * A direct copy onto `.bak` truncates that file first. A failure mid-copy
+ * removes the previous recovery file, and a reader can observe a short one.
+ * The copy lands in a sibling temp file. The rename replaces `.bak` only
+ * after that copy finishes, so a failure leaves the previous backup alone.
+ *
+ * @param {string} filePath - The file to copy.
+ * @returns {void}
+ */
+export function backupFileAtomically(filePath) {
+  const bak = `${filePath}.bak`;
+  const tmpPath = join(dirname(bak), `.${basename(bak)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
+  try {
+    copyFileSync(filePath, tmpPath);
+    renameSyncWithRetry(tmpPath, bak);
   } catch (err) {
     rmSync(tmpPath, { force: true });
     throw err;
@@ -869,15 +950,23 @@ export function userFileWriteTarget(path) {
  */
 export function appendLedgerRows(path, text) {
   let lead = '';
+  let before = 0;
+  let existed = false;
   let fd;
   try {
     fd = openSync(path, 'r');
-  } catch {
-    fd = null; // no file yet: the append below creates it
+    existed = true;
+  } catch (err) {
+    // Only a missing file starts at size 0. Any other read failure, such as a
+    // ledger that is writable but not readable, must stop here. Treating it as
+    // missing would truncate the real file to empty when the append then fails.
+    if (err?.code !== 'ENOENT') throw err;
+    fd = null;
   }
   if (fd !== null) {
     try {
       const { size } = fstatSync(fd);
+      before = size;
       if (size > 0) {
         const last = Buffer.alloc(1);
         readSync(fd, last, 0, 1, size - 1);
@@ -887,7 +976,27 @@ export function appendLedgerRows(path, text) {
       closeSync(fd);
     }
   }
-  appendFileSync(path, lead + text, 'utf-8');
+  // appendFileSync can throw after the new bytes are already in the file, for
+  // example when the close fails. The caller reports the failure and may retry,
+  // which would record the same row again. Put the file back to the size it
+  // had before this append. A truncate that itself fails is reported: hiding it
+  // would leave the caller believing the ledger was unchanged.
+  try {
+    appendFileSync(path, lead + text, 'utf-8');
+  } catch (err) {
+    try {
+      truncateSync(path, before);
+    } catch (undoErr) {
+      if (undoErr?.code === 'ENOENT' && !existed) throw err;
+      const failure = new Error(
+        `${path}: the append failed (${err.code || err.message}) and the ledger could not be put back (${undoErr.code || undoErr.message})`,
+        { cause: err },
+      );
+      failure.code = undoErr.code;
+      throw failure;
+    }
+    throw err;
+  }
 }
 
 /**
@@ -1016,6 +1125,16 @@ export function stripStatusDecoration(input) {
  */
 export function statusTextAfterDate(input) {
   return withoutBoldOrLeadingDate(input).match(STATUS_DATE_RE)?.[1].trim() ?? '';
+}
+
+/** Not checked as a real calendar day. That is the caller's job. */
+export function statusDateInCell(input) {
+  const raw = String(input ?? '').replace(/\*\*/g, '').trim();
+  const leading = raw.match(LEADING_STATUS_DATE_RE);
+  if (leading) return leading[0].slice(0, 10);
+  const matched = withoutBoldOrLeadingDate(input).match(STATUS_DATE_RE);
+  const date = matched?.[0].match(/\d{4}-\d{2}-\d{2}/);
+  return date ? date[0] : '';
 }
 
 /**

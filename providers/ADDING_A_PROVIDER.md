@@ -36,7 +36,7 @@ In short:
 - **Complete inventory, no paid placement (rule 3).** The provider must
   traverse the source's full inventory, not a promoted or default-filtered
   view.
-- **Read like a visitor (rule 6).** A provider reads only what any visitor
+- **Read what is public, and say who is reading (rule 6).** A provider reads only what any visitor
   sees without signing in, with a bounded number of requests per host,
   honouring a `Crawl-delay` the source states. A login, a user account or a
   CAPTCHA in the way is a stop, and so is a source whose operator has asked
@@ -110,6 +110,12 @@ export default {
   files itself. Returns a normalized `Job[]`.
 - `Job` — `title`, `url` (required, absolute — this is the dedup key),
   `company`, `location`; optional `postedAt` (epoch ms) and `description`.
+  When the source lists distinct places before joining, set `locations`
+  (string[], places without appended "Remote" or work models; omit when empty).
+  When the source has a dedicated country code field (Lever), set `country`
+  (trimmed, as given; omit when absent or null).
+  We Work Remotely has no code field: it reads the ISO code from the flag in
+  `<country>` and sets none when the flags name more than one country.
   When the payload has a dedicated field for them, also set `requisitionId`
   (the employer's requisition id — never the posting id, which changes on
   every re-release; `coerceId` from `_ids.mjs`) and `language` (the posting
@@ -120,7 +126,23 @@ export default {
   with a `language` / `lang` / `locale` param returns one Job per version,
   each with `language` set, the posting's own default language first — the
   URL dedup relies on that order, and never reads a candidate's language from
-  its URL (`_types.js`, `language`; reference `providers/personio.mjs`). See
+  its URL (`_types.js`, `language`; reference `providers/personio.mjs`).
+  When the payload has a dedicated employment-type field, spread
+  `...employmentTypeField(raw)` from `_employment-type.mjs` into the Job: it
+  sets `employmentType` to `full_time`, `part_time`, `contract`, `temporary`
+  or `internship`, and leaves the key off for anything else (reference
+  `providers/ashby.mjs`). Never derive it from the title or description.
+  When the payload carries a stable per-posting id, also return
+  `listingIdentity: { ats_provider, board_slug, posting_id }`: the provider
+  id, the board namespace the provider already resolved (company slug,
+  account slug, tenant subdomain), and the payload's own posting id, never
+  parsed out of a URL and never a requisition id. All three are strings,
+  never trimmed or case-folded (an integer id in its decimal form, a string
+  id never coerced from a number); omit the key when any part is missing, empty, padded or
+  carries a control character, so the row falls back to URL dedup. scan.mjs
+  dedups on it next to the URL, so one posting reached at two URLs is one
+  row (`_types.js`, `listingIdentity`; references `providers/lever.mjs`,
+  `providers/join.mjs`; schema in `docs/listing-fingerprint.md`). See
   `_types.js` for the full list of optional fields.
   Populate `description` **only** when the list payload carries it for free
   (no extra per-job request — the scanner is zero-token). The one exception
@@ -138,13 +160,21 @@ export default {
   per-posting detail on every scan, with no config switch, defeats the
   opt-in and puts the per-posting request fan-out back on the default path;
   `detailLimit` is the cap on that loop, never the thing that turns it on.
+- Keep the `description` whole: do not cut it to a fixed length. The
+  description filters read the end of a JD too, where visa and location
+  wording usually sits. A cut saves no memory: the response is already
+  downloaded and parsed, and the HTTP body cap (`DEFAULT_MAX_BODY_BYTES` in
+  `providers/_http.mjs`) is what bounds its size.
 - A teaser, summary or excerpt is not a `description`: `content_filter`
   reads any description as the full JD, so a short blurb that lacks a
   required keyword drops the posting. When such a blurb states where the
   job can be done ("can be done remotely anywhere in the United States"),
   put only that statement in `eligibilityText`, which
   `country_eligibility_filter` reads and no other filter does. Reference:
-  `teaserLocationClause` in `providers/cryptocurrencyjobs.mjs`. When the
+  `teaserLocationClause` in `providers/cryptocurrencyjobs.mjs`. The same
+  statement can also fill `location` when the payload has no location
+  field (`locationFromClause` in the same file); leave `location` empty
+  rather than guessing "Remote" when the blurb says nothing. When the
   blurb can mention visa sponsorship, put it in `visaText`, which only
   `visa_filter` reads. The whole blurb may go there, since `visa_filter`
   matches nothing but its sponsorship keywords. Reference:
@@ -297,6 +327,15 @@ yet, say in the header comment that the hook is inert until it is.
   the instant a hop points off-origin, and bound the chain with a small hop
   cap. That is stricter than a single up-front check — it also catches a
   later hop in the chain redirecting away — not a relaxation of the guard.
+  A second, narrower exception exists, and it is deliberately cross-host:
+  `providers/icims.mjs` follows a **moved tenant** — one hop, first page only,
+  and only to an https `*.icims.com` host at `/jobs`. Every other redirect is
+  refused. On the first page, a redirect that is not that hop (another host or
+  path, a login page) is reported as a 404 so dead-board retirement applies.
+  A further move past the one-hop cap is an error with no status, and a
+  redirect on a later page stays `redirect: 'error'`; neither counts toward
+  retiring the board. Copy that shape, not a looser one, and do not cite it
+  for a provider whose target is not a vendor host you can pin.
 
 ### Defensive parsing
 
@@ -727,6 +766,14 @@ went through them. Must cover:
   container to type-check, the throwing fixture must carry the listing
   signal (a detail-page href in the HTML) with zero rows parsed, and the
   `[]` fixture must carry neither (`itviec.mjs`).
+- `listingIdentity` (if the provider sets it): `fetch()` returns the exact
+  triple from the fixture's payload id (as `tests/providers/lever.test.mjs`
+  asserts it), a row whose id is missing or unusable carries no
+  `listingIdentity` key, and the same posting at a second URL is already
+  seen (`markOfferSeen` on one row, `isOfferSeen` on the other, from
+  `scan.mjs`). Pick a second URL that URL dedup alone would treat as new;
+  a variation it already normalizes away proves nothing about the identity
+  (`tests/providers/join.test.mjs`).
 - Pagination (if any): the provider's own `DEFAULT_MAX_PAGES` stops it even
   when the source reports more pages; `ctx.maxPages` stops it earlier. For a
   provider that fans out over several query/category passes behind one shared
@@ -768,6 +815,49 @@ chosen) is welcome — it documents that the number is not arbitrary.
 
 Dev loop: `node test-all.mjs --only providers/{name}`. Before a PR: the full
 `node test-all.mjs` (`--only` is not a merge gate).
+
+### Reporting offers a provider drops (`providerStats`)
+
+Most providers return everything the source gave them and leave filtering to
+`scan.mjs`. A provider that drops offers itself (for example because of an
+entry setting such as `workplace`) may say so, so the drops show up in the
+per-source table at the end of the scan. Attach a non-enumerable
+`providerStats` property to the list `fetch()` returns:
+
+```js
+providerStats = { dropped: { reason: count } }
+```
+
+`scan.mjs` reads `jobs.providerStats?.dropped`. It adds the counts to the
+`source` column, adds them to that row's `fetched`, and lists them per reason
+under "Dropped at the source". The property is optional; a provider without it
+is shown with `source` 0. Make it non-enumerable so it is not a field of the
+job list:
+
+```js
+const stats = { dropped: {} };
+// ...in the page loop, the filter counts what it drops:
+//   if (!keep && stats) stats.dropped.workplace = (stats.dropped.workplace || 0) + 1;
+for (const job of parseResponse(json, filters, stats)) {
+  if (seen.has(job.url)) continue;
+  seen.add(job.url);
+  jobs.push(job);
+}
+// Read by scan.mjs for the per-source summary; not part of the job list.
+Object.defineProperty(jobs, 'providerStats', { value: stats, enumerable: false });
+return jobs;
+```
+
+Notes:
+
+- Count only offers the provider itself discards. Do not count offers `scan.mjs`
+  will filter later (title, location, age and so on); it counts those itself.
+- Use one short, stable key per reason, ideally the name of the setting that
+  caused the drop (`workplace`, say). When several filters can drop the same offer, count it
+  under the first one it fails, so the columns still add up.
+- `Total jobs found` and the `--json` receipt's `found` count the returned list,
+  so they exclude these drops, while the table's `fetched` includes them. See
+  [Per-source table](../docs/SCAN_SUMMARY_TABLE.md).
 
 ## 4. Reference modules
 
@@ -832,6 +922,10 @@ provider whose tuning needs differ from the shared default
 - [ ] A config-derived URL segment (`locale`, `office`) is
       `encodeURIComponent`'d once outside the row loop — escaped, and loud
       (throws) on a broken value — not `safeEncodeURIComponent` + drop.
+- [ ] If the payload carries a stable posting id, each row returns
+      `listingIdentity` (provider id, resolved board namespace, payload
+      posting id, all strings, never trimmed or case-folded), and omits it when any part is
+      missing or unusable — never parsed out of a URL, never a requisition id.
 - [ ] Pagination has its own `DEFAULT_MAX_PAGES` — the page count is never
       decided by the source alone (`pageCount` / `total`).
 - [ ] Pagination honors `ctx.maxPages` when present, skips `fetchDetails`

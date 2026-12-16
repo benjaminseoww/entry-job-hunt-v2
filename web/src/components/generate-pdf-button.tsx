@@ -10,6 +10,7 @@ import { CvPdfFileActions } from "@/components/cv-pdf-file-actions";
 import { pdfButtonState, pdfJobRefreshesReport, type PdfFailure } from "@/lib/pdf-button-state.mjs";
 import { isWordCvView } from "@/lib/cv-format.mjs";
 import { pipelineQuery } from "@/lib/pipeline-navigation.mjs";
+import { useT } from "@/components/i18n-provider";
 
 const quietPill =
   "inline-flex items-center justify-center gap-1.5 rounded-full border border-border px-3 py-1 text-xs font-medium text-muted transition-colors hover:border-brand/40 hover:text-brand-text max-sm:min-h-[44px]";
@@ -30,6 +31,7 @@ export function GeneratePdfButton({
   cvIsWord?: boolean;
 }) {
   const { jobs, startJob } = useJobs();
+  const t = useT();
   const router = useRouter();
   const listQuery = pipelineQuery(useSearchParams().toString());
   useEffect(() => {
@@ -49,6 +51,7 @@ export function GeneratePdfButton({
     [jobs, n],
   );
   const generate = () =>
+<<<<<<< HEAD
     startJob({
       title: `CV · ${company}`,
       subtitle: kind === "docx" ? "Word" : "PDF",
@@ -60,13 +63,16 @@ export function GeneratePdfButton({
   const viewHref = wordView
     ? `/api/cv-preview?n=${encodeURIComponent(n)}&company=${encodeURIComponent(company)}`
     : `/api/cv-pdf?n=${encodeURIComponent(n)}&company=${encodeURIComponent(company)}`;
+=======
+    startJob({ title: t("CV PDF · {company}", { company }), subtitle: t("tailored for this role"), kind: "pdf", input: n, page: `/pipeline/${n}` });
+>>>>>>> career-ops-v2.0.0
 
   const state = pdfButtonState(job, onDisk);
 
   if (state.kind === "running")
     return (
       <Link href={`/jobs/${state.jobId}${jobQuery}`} className="inline-flex items-center justify-center gap-1.5 rounded-full border border-brand/40 bg-brand-soft px-3 py-1 text-xs font-medium text-brand-text max-sm:min-h-[44px]">
-        <Loader2 className="size-3.5 animate-spin" /> Generating CV…
+        <Loader2 className="size-3.5 animate-spin" /> {t("Generating CV…")}
       </Link>
     );
 
@@ -79,8 +85,9 @@ export function GeneratePdfButton({
           rel="noreferrer"
           className="inline-flex items-center justify-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-800 transition-colors hover:bg-emerald-500/15 dark:text-emerald-400 max-sm:min-h-[44px]"
         >
-          <FileText className="size-3.5" /> View tailored CV
+          <FileText className="size-3.5" /> {t("View tailored CV")}
         </a>
+<<<<<<< HEAD
         <CvPdfFileActions viewHref={fileHref} className={quietPill} />
         {!wordView && (
           <Link
@@ -90,9 +97,18 @@ export function GeneratePdfButton({
             <SlidersHorizontal className="size-3.5" /> Review and customize
           </Link>
         )}
+=======
+        <CvPdfFileActions viewHref={viewHref} className={quietPill} />
+        <Link
+          href={studioHref}
+          className="inline-flex items-center justify-center gap-1.5 rounded-full border border-brand/40 bg-brand-soft px-3 py-1 text-xs font-medium text-brand-text transition-colors hover:bg-brand-soft/70 max-sm:min-h-[44px]"
+        >
+          <SlidersHorizontal className="size-3.5" /> {t("Review and customize")}
+        </Link>
+>>>>>>> career-ops-v2.0.0
         <button
           onClick={generate}
-          title="Regenerate the tailored CV"
+          title={t("Regenerate the tailored CV")}
           className="inline-flex items-center justify-center rounded-full p-1 text-faint transition-colors hover:text-brand-text max-sm:min-h-[44px] max-sm:min-w-[44px]"
         >
           <RotateCcw className="size-3" />
@@ -109,9 +125,13 @@ export function GeneratePdfButton({
       <button
         onClick={generate}
         className="inline-flex items-center justify-center gap-1.5 rounded-full border border-border px-3 py-1 text-xs font-medium text-muted transition-colors hover:border-brand/40 hover:text-brand-text max-sm:min-h-[44px]"
-        title="Generate an ATS-optimized CV tailored to this role"
+        title={t("Generate an ATS-optimized CV tailored to this role")}
       >
+<<<<<<< HEAD
         <FileDown className="size-3.5" /> Generate tailored CV ({kind === "docx" ? "Word" : "PDF"})
+=======
+        <FileDown className="size-3.5" /> {t("Generate tailored CV (PDF)")}
+>>>>>>> career-ops-v2.0.0
       </button>
       <CostBadge kind="spend" size="xs" />
       <FailureNote failure={state.failure} jobQuery={jobQuery} />
@@ -120,16 +140,17 @@ export function GeneratePdfButton({
 }
 
 function FailureNote({ failure, jobQuery }: { failure: PdfFailure; jobQuery: string }) {
+  const t = useT();
   if (!failure) return null;
   return (
     <Link
       href={`/jobs/${failure.jobId}${jobQuery}`}
       role="alert"
-      title="Open the run log"
+      title={t("Open the run log")}
       className="inline-flex max-w-md items-start gap-1 text-xs text-red-700 hover:underline dark:text-red-400"
     >
       <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-      <span>CV not generated. {failure.reason}</span>
+      <span>{t("CV not generated. {reason}", { reason: failure.reason })}</span>
     </Link>
   );
 }

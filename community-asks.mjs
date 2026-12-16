@@ -5,7 +5,7 @@
  *
  * career-ops never phones home, so the only signals the maintainers get are
  * the ones people choose to give. It asks for them in words, rarely, and at
- * the right moment (AGENTS.md → "Community asks"):
+ * the right moment (modes/_community-asks.md):
  *
  *   star       after the first saved evaluation report
  *   manifesto  after five reports, at least seven days after the star ask
@@ -81,11 +81,10 @@ Options:
   --now <iso>    clock override, for tests`;
 
 /**
- * The line the agent says. The star line says career-ops "collects nothing
- * about you": that holds while LEGAL_DISCLAIMER.md says it collects no
- * analytics, telemetry or usage data, and the test ties the two together. A
- * change that starts sending any data, even opt-in, revisits this sentence in
- * the same PR.
+ * The line the agent says. The star line says career-ops "has no telemetry":
+ * that holds while LEGAL_DISCLAIMER.md says the tool collects no analytics or
+ * usage data, and the test ties the two together. It does not say "collects
+ * nothing": a user who turns the career-ops Map on sends it search filters.
  *
  * @param {string} ask - 'star' or 'manifesto'.
  * @param {{reports?: number}} [context]
@@ -94,8 +93,8 @@ Options:
 export function askText(ask, { reports = 0 } = {}) {
   if (ask === 'star') {
     const opening = reports >= VETERAN_MIN_REPORTS
-      ? `You've run ${reports} evaluations with career-ops so far. It's free and collects nothing about you, `
-      : 'If this report saved you some time: career-ops is free and collects nothing about you, ';
+      ? `You've run ${reports} evaluations with career-ops so far. It's free and has no telemetry, `
+      : 'If this report saved you some time: career-ops is free and has no telemetry, ';
     return opening
       + "so we can't tell whether it helped. A Star on GitHub 🌟 (the button at the top right of the page) "
       + 'is one of the few ways we find out, '
@@ -241,7 +240,9 @@ export function readState(root, env = process.env, now = new Date()) {
 
 function openInBrowser(url) {
   const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
-  const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
+  // Carets keep cmd from ending the command at a `&` in the query, as in
+  // hired-share.mjs (escapeForCmd); these URLs have none today.
+  const args = process.platform === 'win32' ? ['/c', 'start', '', url.replace(/[&|<>^()]/g, '^$&')] : [url];
   // Bounded: on Linux xdg-open can hand the URL to a handler that waits, and the
   // agent's shell would hang after the user said yes. On timeout the URL is printed.
   try { execFileSync(cmd, args, { stdio: 'ignore', timeout: 10_000, windowsHide: true }); return true; } catch { return false; }
